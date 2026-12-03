@@ -1,7 +1,6 @@
 {
   "name": "roblox-media-bridge",
   "version": "1.0.0",
-  "description": "Bridge server connecting a website to Roblox Studio",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
