@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Roblox Studio Media Bridge</title>
+    <title>Animate It Video Sync</title>
     <style>
         body { font-family: system-ui, sans-serif; background: #121212; color: #fff; padding: 2rem; max-width: 600px; margin: auto; }
         .box { background: #1e1e1e; padding: 1.5rem; border-radius: 8px; margin-bottom: 1rem; }
@@ -15,7 +15,7 @@
     </style>
 </head>
 <body>
-    <h2>Roblox Studio Media Sync (No Uploads)</h2>
+    <h2>Animate It Video Sync</h2>
 
     <div class="box">
         <button onclick="generateKey()">1. Generate Connection Key</button>
@@ -36,8 +36,7 @@
 
     <script>
         let currentKey = '';
-        // Unique browser instance token to lock session control and prevent key hijacking
-        const clientToken = Math.random().toString(36.substring(2));
+        const clientToken = Math.random().toString(36).substring(2);
         const FPS = 30;
         const player = document.getElementById('player');
         const frameDisplay = document.getElementById('frameDisplay');
@@ -49,12 +48,14 @@
         async function generateKey() {
             try {
                 const res = await fetch('/api/create-session', { method: 'POST' });
+                if (!res.ok) throw new Error('Server error');
                 const data = await res.json();
                 currentKey = data.key;
                 document.getElementById('keyBox').value = currentKey;
                 statusLog.innerText = "Status: Key active and locked to your browser session.";
             } catch (err) {
-                statusLog.innerText = "Status: Failed to generate key.";
+                statusLog.innerText = "Status: Failed to generate key. Check console.";
+                console.error(err);
             }
         }
 
@@ -68,7 +69,6 @@
             }
         });
 
-        // Push total frame length to server once video metadata loads
         player.addEventListener('loadedmetadata', async () => {
             if (!currentKey) return;
             const totalFrames = Math.floor(player.duration * FPS);
@@ -92,7 +92,7 @@
             }
         }
 
-        // Poll Loop: Checks server for frame updates without resetting playback loops
+        // Poll Loop
         setInterval(async () => {
             if (!currentKey || !player.src) return;
 
@@ -105,14 +105,12 @@
                 frameDisplay.innerText = state.currentFrame;
                 lengthDisplay.innerText = state.videoFrameLength || 0;
 
-                // Only seek if drift is noticeable (> 0.2s) to prevent stutter/looping bugs
                 if (Math.abs(player.currentTime - targetTime) > 0.2) {
                     isUpdatingFromServer = true;
                     player.currentTime = targetTime;
                     setTimeout(() => { isUpdatingFromServer = false; }, 200);
                 }
 
-                // Handle play/pause cleanly
                 if (state.isPlaying && player.paused) {
                     player.play().catch(() => {});
                 } else if (!state.isPlaying && !player.paused) {
