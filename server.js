@@ -1,80 +1,37 @@
 const express = require('express');
-const cors = require('cors');
-const multer = require('multer');
-const { v4: uuidv4 } = require('uuid');
-const path = require('path');
-const fs = require('fs');
-
 const app = express();
-app.use(cors());
+
+// CRITICAL: This line parses the JSON payload sent by Roblox RequestAsync
 app.use(express.json());
 
-if (!fs.existsSync('./uploads')) fs.mkdirSync('./uploads');
-app.use('/uploads', express.static('uploads'));
-app.use(express.static(__dirname));
+const sessions = {}; // Stores your active video sessions
 
-const storage = multer.diskStorage({
-    destination: './uploads/',
-    filename: (req, file, cb) => {
-        cb(null, Date.now() + path.extname(file.originalname));
-    }
-});
-const upload = multer({ storage });
-
-const sessions = {};
-
-// Generate session key
-app.post('/api/create-session', (req, res) => {
-    const longKey = `${uuidv4()}-${uuidv4()}`.replace(/-/g, '');
-    sessions[longKey] = {
-        connected: false,
-        mediaUrl: null,
-        currentFrame: 0,
-        fps: 30,
-        isPlaying: false
-    };
-    res.json({ key: longKey });
-});
-
-// Connect verification
-app.post('/api/connect', (req, res) => {
-    const { key } = req.body;
-    if (!sessions[key]) return res.status(401).json({ error: 'Invalid Key' });
-    sessions[key].connected = true;
-    res.json({ status: 'Connected' });
-});
-
-// Upload media
-app.post('/api/upload/:key', upload.single('media'), (req, res) => {
-    const { key } = req.params;
-    if (!sessions[key]) return res.status(401).json({ error: 'Invalid Key' });
-
-    // Automatically stop current playback when a new video is uploaded/synced
-    sessions[key].mediaUrl = `/uploads/${req.file.filename}`;
-    sessions[key].currentFrame = 0;
-    sessions[key].isPlaying = false;
-    
-    res.json({ mediaUrl: sessions[key].mediaUrl });
-});
-
-// Sync frame state from website
+// Receive sync updates from Roblox
 app.post('/api/sync/:key', (req, res) => {
-    const { key } = req.params;
+    const sessionKey = req.params.key;
     const { currentFrame, isPlaying, fps } = req.body;
-    if (!sessions[key]) return res.status(401).json({ error: 'Invalid Key' });
 
-    sessions[key].currentFrame = currentFrame;
-    sessions[key].isPlaying = isPlaying;
-    if (fps) sessions[key].fps = fps;
-    res.sendStatus(200);
+    console.log(`[Render Server] Received frame: ${currentFrame} for key: ${sessionKey}`);
+
+    // If session doesn't exist yet, create it dynamically for testing
+    if (!sessions[sessionKey]) {
+        sessions[sessionKey] = { currentFrame: 0, isPlaying: false, fps: 30 };
+    }
+
+    // Update state
+    sessions[sessionKey].currentFrame = currentFrame !== undefined ? currentFrame : sessions[sessionKey].currentFrame;
+    sessions[sessionKey].isPlaying = isPlaying !== undefined ? isPlaying : sessions[sessionKey].isPlaying;
+    sessions[sessionKey].fps = fps !== undefined ? fps : sessions[sessionKey].fps;
+
+    return res.status(200).json({ success: true, state: sessions[sessionKey] });
 });
 
-// Get state for Roblox
-app.get('/api/state/:key', (req, res) => {
-    const { key } = req.params;
-    if (!sessions[key]) return res.status(401).json({ error: 'Invalid Key' });
-    res.json(sessions[key]);
+// Status endpoint for the web player HTML page to poll
+app.get('/api/status/:key', (req, res) => {
+    const sessionKey = req.params.key;
+    const session = sessions[sessionKey] || { currentFrame: 0, isPlaying: false, fps: 30 };
+    return res.status(200).json(session);
 });
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`Bridge running on port ${PORT}`));
+app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
