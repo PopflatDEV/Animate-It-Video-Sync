@@ -1,6 +1,5 @@
 const express = require('express');
 const path = require('path');
-const multer = require('multer');
 const crypto = require('crypto');
 
 const app = express();
@@ -8,12 +7,8 @@ const app = express();
 // Middleware
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
-// Configure Multer for handling file uploads
-const upload = multer({ dest: 'uploads/' });
-
-// In-memory session store
+// In-memory session store (tracks keys and their current frame state)
 const sessions = {};
 
 // 1. Generate a new session key
@@ -22,51 +17,32 @@ app.post('/api/create-session', (req, res) => {
     sessions[key] = {
         currentFrame: 0,
         isPlaying: false,
-        fps: 30,
-        mediaUrl: null
+        fps: 30
     };
     console.log(`[Server] Created new session key: ${key}`);
     res.json({ key: key });
 });
 
-// 2. Upload media file for a specific session
-app.post('/api/upload/:key', upload.single('media'), (req, res) => {
-    const sessionKey = req.params.key;
-    
-    if (!sessions[sessionKey]) {
-        return res.status(404).json({ error: "Invalid session key" });
-    }
-
-    if (!req.file) {
-        return res.status(400).json({ error: "No file uploaded" });
-    }
-
-    sessions[sessionKey].mediaUrl = `/uploads/${req.file.filename}`;
-    console.log(`[Server] Media uploaded for session ${sessionKey}: ${req.file.filename}`);
-
-    res.json({ success: true, mediaUrl: sessions[sessionKey].mediaUrl });
-});
-
-// 3. Receive sync updates from Roblox or the Web Player
+// 2. Receive sync updates from Roblox or the Web Player
 app.post('/api/sync/:key', (req, res) => {
     const sessionKey = req.params.key;
     const { currentFrame, isPlaying, fps } = req.body;
 
     if (!sessions[sessionKey]) {
-        sessions[sessionKey] = { currentFrame: 0, isPlaying: false, fps: 30, mediaUrl: null };
+        sessions[sessionKey] = { currentFrame: 0, isPlaying: false, fps: 30 };
     }
 
-    sessions[sessionKey].currentFrame = currentFrame !== undefined ? currentFrame : sessions[sessionKey].currentFrame;
-    sessions[sessionKey].isPlaying = isPlaying !== undefined ? isPlaying : sessions[sessionKey].isPlaying;
-    sessions[sessionKey].fps = fps !== undefined ? fps : sessions[sessionKey].fps;
+    if (currentFrame !== undefined) sessions[sessionKey].currentFrame = currentFrame;
+    if (isPlaying !== undefined) sessions[sessionKey].isPlaying = isPlaying;
+    if (fps !== undefined) sessions[sessionKey].fps = fps;
 
     return res.status(200).json({ success: true, state: sessions[sessionKey] });
 });
 
-// 4. Status endpoint for polling state
+// 3. Status endpoint for polling state
 app.get('/api/status/:key', (req, res) => {
     const sessionKey = req.params.key;
-    const session = sessions[sessionKey] || { currentFrame: 0, isPlaying: false, fps: 30, mediaUrl: null };
+    const session = sessions[sessionKey] || { currentFrame: 0, isPlaying: false, fps: 30 };
     return res.status(200).json(session);
 });
 
