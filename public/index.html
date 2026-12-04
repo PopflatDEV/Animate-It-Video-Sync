@@ -10,15 +10,37 @@
         button { background: #00a2ff; color: white; font-weight: bold; cursor: pointer; }
         button:hover { background: #0086d6; }
         #keyBox { width: 100%; background: #2c2c2c; color: #00ff88; font-family: monospace; }
-        video { width: 100%; border-radius: 8px; margin-top: 1rem; display: none; }
+        video { width: 100%; border-radius: 8px; margin-top: 1rem; }
         #statusLog { font-size: 0.85rem; color: #888; margin-top: 5px; }
-        .desktop-only { display: none; }
-        @media (min-width: 1024px) {
-            .desktop-only { display: inline-block; background: #28a745; }
-            .desktop-only:hover { background: #218838; }
-        }
         .stats-grid { display: flex; justify-content: space-between; background: #161616; padding: 10px; border-radius: 6px; margin-top: 10px; font-size: 0.9rem; }
         canvas { width: 100%; height: 80px; background: #111; border-radius: 6px; margin-top: 10px; display: block; }
+
+        /* Modal Popup Styling */
+        #modalOverlay {
+            display: none;
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0, 0, 0, 0.85);
+            justify-content: center;
+            align-items: center;
+            z-index: 1000;
+        }
+        .modal-content {
+            background: #1e1e1e;
+            padding: 2rem;
+            border-radius: 12px;
+            width: 90%;
+            max-width: 650px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+            position: relative;
+        }
+        .close-btn {
+            background: #ff4d4d;
+            float: right;
+            padding: 6px 12px;
+            margin-bottom: 10px;
+        }
+        .close-btn:hover { background: #cc0000; }
     </style>
 </head>
 <body>
@@ -36,19 +58,25 @@
     </div>
 
     <div class="box">
-        <button onclick="togglePiP()">Pop Out Picture-in-Picture (PiP)</button>
-        <button class="desktop-only" onclick="openComputerPopout()">Pop Out Computer Window</button>
+        <button onclick="openModal()" style="background: #28a745;">Open Video Viewer Modal</button>
+        <button onclick="togglePiP()">Pop Out PiP</button>
         
         <div class="stats-grid">
             <span>Active Viewers: <strong id="activeUsersDisplay" style="color:#00ff88;">1</strong></span>
             <span>Server Lag (RTT): <strong id="lagDisplay" style="color:#00a2ff;">0 ms</strong></span>
         </div>
 
-        <!-- Bézier Curve Latency Graph Canvas -->
         <canvas id="lagGraph" width="500" height="80"></canvas>
+    </div>
 
-        <p style="margin-top:15px;">Current Synced Frame: <strong id="frameDisplay">0</strong> / <strong id="lengthDisplay">0</strong></p>
-        <video id="player" controls playsinline></video>
+    <!-- Modal Popup Viewer Container -->
+    <div id="modalOverlay">
+        <div class="modal-content">
+            <button class="close-btn" onclick="closeModal()">Exit Viewer</button>
+            <h3 style="margin-top: 0;">Live Sync Viewer</h3>
+            <p>Current Synced Frame: <strong id="frameDisplay">0</strong> / <strong id="lengthDisplay">0</strong></p>
+            <video id="player" controls playsinline></video>
+        </div>
     </div>
 
     <script>
@@ -61,12 +89,23 @@
         const statusLog = document.getElementById('statusLog');
         const activeUsersDisplay = document.getElementById('activeUsersDisplay');
         const lagDisplay = document.getElementById('lagDisplay');
+        const modalOverlay = document.getElementById('modalOverlay');
         
         let isUpdatingFromServer = false;
         let lastKnownServerFrame = -1;
         const latencyHistory = new Array(30).fill(0);
 
-        // Render Bézier curve lag graph onto canvas
+        function openModal() {
+            if (!currentKey || !currentFileUrl) {
+                return alert('Please generate a connection key and select a video file first!');
+            }
+            modalOverlay.style.display = 'flex';
+        }
+
+        function closeModal() {
+            modalOverlay.style.display = 'none';
+        }
+
         function drawLagGraph() {
             const canvas = document.getElementById('lagGraph');
             const ctx = canvas.getContext('2d');
@@ -75,7 +114,6 @@
 
             ctx.clearRect(0, 0, width, height);
 
-            // Draw background grid lines
             ctx.strokeStyle = '#222';
             ctx.lineWidth = 1;
             ctx.beginPath();
@@ -84,17 +122,15 @@
 
             if (latencyHistory.length < 2) return;
 
-            const maxLag = Math.max(200, ...latencyHistory); // dynamic scale, min 200ms peak
+            const maxLag = Math.max(200, ...latencyHistory);
             const step = width / (latencyHistory.length - 1);
 
-            // Map history points to canvas coordinates
             const points = latencyHistory.map((val, index) => {
                 const x = index * step;
                 const y = height - (val / maxLag) * (height - 15) - 10;
                 return { x, y };
             });
 
-            // Draw Smooth Cubic Bézier Curve
             ctx.strokeStyle = '#00ff88';
             ctx.lineWidth = 2;
             ctx.beginPath();
@@ -110,7 +146,6 @@
             }
             ctx.stroke();
 
-            // Draw gradient fill under the curve
             ctx.lineTo(width, height);
             ctx.lineTo(0, height);
             ctx.fillStyle = 'rgba(0, 255, 136, 0.05)';
@@ -136,7 +171,6 @@
                 if (currentFileUrl) URL.revokeObjectURL(currentFileUrl);
                 currentFileUrl = URL.createObjectURL(file);
                 player.src = currentFileUrl;
-                player.style.display = 'block';
                 statusLog.innerText = "Status: Local video loaded successfully!";
             }
         });
@@ -176,62 +210,14 @@
             }
         }
 
-        function openComputerPopout() {
-            if (!currentKey || !currentFileUrl) {
-                return alert('Generate a key and load a video first!');
-            }
-            const popoutWindow = window.open('', '_blank', 'width=800,height=600');
-            popoutWindow.document.open();
-            popoutWindow.document.write(`
-                <!DOCTYPE html>
-                <html>
-                <head><title>Animate It - Desktop Sync Player</title></head>
-                <body style="background:#000; margin:0; display:flex; justify-content:center; align-items:center; height:100vh; overflow:hidden;">
-                    <video id="popoutPlayer" controls playsinline style="width:100%; height:100%; object-fit:contain;"></video>
-                    <script>
-                        const v = document.getElementById('popoutPlayer');
-                        const key = "${currentKey}";
-                        const fps = ${FPS};
-                        let lastFrame = -1;
-                        
-                        setInterval(async () => {
-                            try {
-                                const res = await fetch('/api/status/' + key);
-                                if (!res.ok) return;
-                                const state = await res.json();
-                                if (state.currentFrame !== lastFrame) {
-                                    lastFrame = state.currentFrame;
-                                    const targetTime = state.currentFrame / fps;
-                                    if (Math.abs(v.currentTime - targetTime) > 0.15) v.currentTime = targetTime;
-                                }
-                                if (state.isPlaying && v.paused) v.play().catch(()=>{});
-                                else if (!state.isPlaying && !v.paused) v.pause();
-                            } catch(e) {}
-                        }, 150);
-                    <\/script>
-                </body>
-                </html>
-            `);
-            popoutWindow.document.close();
-
-            const popoutVideo = popoutWindow.document.getElementById('popoutPlayer');
-            if (popoutVideo) {
-                popoutVideo.src = currentFileUrl;
-                popoutVideo.currentTime = player.currentTime;
-                if (!player.paused) popoutVideo.play().catch(() => {});
-            }
-        }
-
         // Active Viewer & Lag Polling Loop
         setInterval(async () => {
-            // 1. Fetch Active User Count
             try {
                 const statsRes = await fetch('/api/stats');
                 const statsData = await statsRes.json();
                 activeUsersDisplay.innerText = statsData.activeUsers;
             } catch (e) {}
 
-            // 2. Poll Status & Measure Latency (RTT)
             if (!currentKey || !player.src) return;
 
             const startTime = performance.now();
@@ -240,7 +226,6 @@
                 const endTime = performance.now();
                 const latency = Math.round(endTime - startTime);
 
-                // Push to latency rolling history array
                 latencyHistory.shift();
                 latencyHistory.push(latency);
                 lagDisplay.innerText = latency + " ms";
