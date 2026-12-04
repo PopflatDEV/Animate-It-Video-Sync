@@ -31,12 +31,9 @@
         }
         #topStatusBtn:hover { background: #444; }
 
-        /* Desktop Only Pop-out Button (Hidden on Mobile) */
-        .desktop-only { display: none; }
-        @media (min-width: 1024px) {
-            .desktop-only { display: inline-block; background: #28a745; }
-            .desktop-only:hover { background: #218838; }
-        }
+        /* Desktop Only Pop-out Button */
+        .desktop-only { display: inline-block; background: #28a745; }
+        .desktop-only:hover { background: #218838; }
 
         /* Status Modal Popup Styling */
         #statusModalOverlay {
@@ -123,6 +120,7 @@
         let isUpdatingFromServer = false;
         let lastKnownServerFrame = -1;
         const latencyHistory = new Array(30).fill(0);
+        let popoutWindowRef = null;
 
         function openStatusModal() {
             statusModalOverlay.style.display = 'flex';
@@ -240,20 +238,22 @@
         }
 
         function openComputerPopout() {
-            // Block mobile devices explicitly via screen width check
-            if (window.innerWidth < 1024) {
-                return alert('The computer pop-out window feature is restricted to desktop computers only.');
+            // Strict Mobile Device Check via User-Agent and screen touch/width
+            const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth < 1024;
+            if (isMobile) {
+                return alert('The computer pop-out window feature is disabled on mobile devices.');
             }
+
             if (!currentKey || !currentFileUrl) {
                 return alert('Generate a key and load a video first!');
             }
 
-            // Automatically mute the main tab player so audio doesn't double-play
+            // Mute the main tab video so audio doesn't double-play
             player.muted = true;
 
-            const popoutWindow = window.open('', '_blank', 'width=800,height=600');
-            popoutWindow.document.open();
-            popoutWindow.document.write(`
+            popoutWindowRef = window.open('', '_blank', 'width=800,height=600');
+            popoutWindowRef.document.open();
+            popoutWindowRef.document.write(`
                 <!DOCTYPE html>
                 <html>
                 <head><title>Animate It - Desktop Sync Player</title></head>
@@ -283,9 +283,9 @@
                 </body>
                 </html>
             `);
-            popoutWindow.document.close();
+            popoutWindowRef.document.close();
 
-            const popoutVideo = popoutWindow.document.getElementById('popoutPlayer');
+            const popoutVideo = popoutWindowRef.document.getElementById('popoutPlayer');
             if (popoutVideo) {
                 popoutVideo.src = currentFileUrl;
                 popoutVideo.currentTime = player.currentTime;
@@ -293,6 +293,14 @@
                     popoutVideo.play().catch(() => {});
                 }
             }
+
+            // Monitor when the pop-out window is closed to unmute the main tab
+            const checkClosed = setInterval(() => {
+                if (!popoutWindowRef || popoutWindowRef.closed) {
+                    clearInterval(checkClosed);
+                    player.muted = false; // Unmute main tab when popout closes
+                }
+            }, 500);
         }
 
         // Active Viewer & Lag Polling Loop
