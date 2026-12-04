@@ -7,10 +7,8 @@ const app = express();
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
-// In-memory session store
 const sessions = {};
 
-// 1. Generate a new session key (Fixed to ensure it generates cleanly and responds properly)
 app.post('/api/create-session', (req, res) => {
     const key = crypto.randomBytes(16).toString('hex');
     sessions[key] = {
@@ -24,13 +22,11 @@ app.post('/api/create-session', (req, res) => {
     res.json({ key: key });
 });
 
-// 2. Receive sync updates from Roblox or the Web Player
 app.post('/api/sync/:key', (req, res) => {
     const sessionKey = req.params.key;
     const { currentFrame, videoFrameLength, isPlaying, fps, clientToken } = req.body;
 
     if (!sessions[sessionKey]) {
-        // Auto-recreate session if it was wiped by a server spin-down
         sessions[sessionKey] = {
             currentFrame: 0,
             videoFrameLength: 0,
@@ -58,7 +54,6 @@ app.post('/api/sync/:key', (req, res) => {
     return res.status(200).json({ success: true, state: session });
 });
 
-// 3. Status endpoint for polling state
 app.get('/api/status/:key', (req, res) => {
     const sessionKey = req.params.key;
     const session = sessions[sessionKey];
