@@ -35,7 +35,6 @@
 
     <div class="box">
         <button onclick="togglePiP()">Pop Out Picture-in-Picture (PiP)</button>
-        <!-- Desktop-only Pop-Out Window Button -->
         <button class="desktop-only" onclick="openComputerPopout()">Pop Out Computer Window</button>
         <p>Current Synced Frame: <strong id="frameDisplay">0</strong> / <strong id="lengthDisplay">0</strong></p>
         <video id="player" controls></video>
@@ -43,7 +42,6 @@
 
     <script>
         let currentKey = '';
-        const clientToken = Math.random().toString(36).substring(2);
         const FPS = 30;
         const player = document.getElementById('player');
         const frameDisplay = document.getElementById('frameDisplay');
@@ -51,6 +49,7 @@
         const statusLog = document.getElementById('statusLog');
         
         let isUpdatingFromServer = false;
+        let lastKnownServerFrame = -1;
 
         async function generateKey() {
             try {
@@ -59,7 +58,7 @@
                 const data = await res.json();
                 currentKey = data.key;
                 document.getElementById('keyBox').value = currentKey;
-                statusLog.innerText = "Status: Key active and locked to your session.";
+                statusLog.innerText = "Status: Key active. Ready to sync with Roblox.";
             } catch (err) {
                 statusLog.innerText = "Status: Failed to generate key.";
             }
@@ -84,8 +83,7 @@
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    videoFrameLength: totalFrames,
-                    clientToken: clientToken
+                    videoFrameLength: totalFrames
                 })
             });
         });
@@ -97,13 +95,13 @@
         async function sendLocalState(isPlaying) {
             if (!currentKey || isUpdatingFromServer) return;
             const currentFrame = Math.floor(player.currentTime * FPS);
+            lastKnownServerFrame = currentFrame;
             await fetch(`/api/sync/${currentKey}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     currentFrame: currentFrame,
-                    isPlaying: isPlaying,
-                    clientToken: clientToken
+                    isPlaying: isPlaying
                 })
             });
         }
@@ -116,7 +114,6 @@
             }
         }
 
-        // Opens a dedicated standalone computer window for syncing
         function openComputerPopout() {
             if (!currentKey || !player.src) {
                 return alert('Generate a key and load a video first!');
@@ -126,32 +123,37 @@
                 <html>
                 <head><title>Animate It - Desktop Sync Player</title></head>
                 <body style="background:#000; margin:0; display:flex; justify-content:center; align-items:center; height:100vh;">
-                    <video id="popoutPlayer" src="${player.src}" controls autoplay style="width:100%; max-height:100vh;"></video>
+                    <video id="popoutPlayer" src="${player.src}" controls style="width:100%; max-height:100vh;"></video>
                     <script>
                         const v = document.getElementById('popoutPlayer');
                         const key = "${currentKey}";
-                        const token = "${clientToken}";
                         const fps = ${FPS};
+                        let lastFrame = -1;
                         
                         setInterval(async () => {
                             try {
                                 const res = await fetch('/api/status/' + key);
                                 const state = await res.json();
-                                const targetTime = state.currentFrame / fps;
-                                if (Math.abs(v.currentTime - targetTime) > 0.3) {
-                                    v.currentTime = targetTime;
+                                
+                                if (state.currentFrame !== lastFrame) {
+                                    lastFrame = state.currentFrame;
+                                    const targetTime = state.currentFrame / fps;
+                                    if (Math.abs(v.currentTime - targetTime) > 0.15) {
+                                        v.currentTime = targetTime;
+                                    }
                                 }
+                                
                                 if (state.isPlaying && v.paused) v.play().catch(()=>{});
                                 else if (!state.isPlaying && !v.paused) v.pause();
                             } catch(e) {}
-                        }, 200);
+                        }, 150);
                     <\/script>
                 </body>
                 </html>
             `);
         }
 
-        // Smooth poll loop
+        // Poll Loop: Updates whenever the server's frame changes
         setInterval(async () => {
             if (!currentKey || !player.src) return;
 
@@ -160,25 +162,31 @@
                 if (!res.ok) return;
                 const state = await res.json();
 
-                const targetTime = state.currentFrame / state.fps;
                 frameDisplay.innerText = state.currentFrame;
                 lengthDisplay.innerText = state.videoFrameLength || 0;
 
-                if (!state.isPlaying && Math.abs(player.currentTime - targetTime) > 0.1) {
-                    isUpdatingFromServer = true;
-                    player.currentTime = targetTime;
-                    setTimeout(() => { isUpdatingFromServer = false; }, 150);
+                // Jump to the frame if Roblox updated it to a new number
+                if (state.currentFrame !== lastKnownServerFrame) {
+                    lastKnownServerFrame = state.currentFrame;
+                    const targetTime = state.currentFrame / state.fps;
+                    
+                    if (Math.abs(player.currentTime - targetTime) > 0.05) {
+                        isUpdatingFromServer = true;
+                        player.currentTime = targetTime;
+                        setTimeout(() => { isUpdatingFromServer = false; }, 150);
+                    }
                 }
 
+                // Sync play/pause cleanly
                 if (state.isPlaying && player.paused && !isUpdatingFromServer) {
                     isUpdatingFromServer = true;
                     player.play().catch(() => {}).finally(() => {
-                        setTimeout(() => { isUpdatingFromServer = false; }, 200);
+                        setTimeout(() => { isUpdatingFromServer = false; }, 150);
                     });
                 } else if (!state.isPlaying && !player.paused && !isUpdatingFromServer) {
                     isUpdatingFromServer = true;
                     player.pause();
-                    setTimeout(() => { isUpdatingFromServer = false; }, 200);
+                    setTimeout(() => { isUpdatingFromServer = false; }, 150);
                 }
             } catch (err) {
                 console.error("Polling error:", err);
