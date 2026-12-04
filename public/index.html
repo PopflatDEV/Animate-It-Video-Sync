@@ -11,10 +11,11 @@
         button:hover { background: #0086d6; }
         #keyBox { width: 100%; background: #2c2c2c; color: #00ff88; font-family: monospace; }
         video { width: 100%; border-radius: 8px; margin-top: 1rem; display: none; }
+        #statusLog { font-size: 0.85rem; color: #888; margin-top: 5px; }
     </style>
 </head>
 <body>
-    <h2>Roblox Studio Media Sync</h2>
+    <h2>Roblox Studio Media Sync (No Uploads)</h2>
 
     <div class="box">
         <button onclick="generateKey()">1. Generate Connection Key</button>
@@ -22,12 +23,13 @@
     </div>
 
     <div class="box">
-        <input type="file" id="fileInput" accept="video/*,audio/*">
-        <button onclick="uploadMedia()">2. Upload MP4 / MP3</button>
+        <label>Select Local Video File:</label><br>
+        <input type="file" id="fileInput" accept="video/*">
+        <div id="statusLog">Status: Waiting for key and local video selection</div>
     </div>
 
     <div class="box">
-        <button onclick="togglePiP()">3. Pop Out Picture-in-Picture (PiP)</button>
+        <button onclick="togglePiP()">Pop Out Picture-in-Picture (PiP)</button>
         <p>Current Synced Frame: <strong id="frameDisplay">0</strong></p>
         <video id="player" controls></video>
     </div>
@@ -37,34 +39,32 @@
         const FPS = 30;
         const player = document.getElementById('player');
         const frameDisplay = document.getElementById('frameDisplay');
+        const statusLog = document.getElementById('statusLog');
         
-        // Flag to prevent local sync feedback loops
         let isUpdatingFromServer = false;
 
         async function generateKey() {
-            const res = await fetch('/api/create-session', { method: 'POST' });
-            const data = await res.json();
-            currentKey = data.key;
-            document.getElementById('keyBox').value = currentKey;
+            try {
+                const res = await fetch('/api/create-session', { method: 'POST' });
+                const data = await res.json();
+                currentKey = data.key;
+                document.getElementById('keyBox').value = currentKey;
+                statusLog.innerText = "Status: Key active. Load your local video file below.";
+            } catch (err) {
+                statusLog.innerText = "Status: Failed to generate key.";
+            }
         }
 
-        async function uploadMedia() {
-            if (!currentKey) return alert('Generate a key first!');
-            const file = document.getElementById('fileInput').files[0];
-            if (!file) return alert('Select a file first!');
-
-            const formData = new FormData();
-            formData.append('media', file);
-
-            const res = await fetch(`/api/upload/${currentKey}`, {
-                method: 'POST',
-                body: formData
-            });
-            const data = await res.json();
-            
-            player.src = data.mediaUrl;
-            player.style.display = 'block';
-        }
+        // Load video locally from user's machine using URL.createObjectURL (Zero server storage)
+        document.getElementById('fileInput').addEventListener('change', function(event) {
+            const file = event.target.files[0];
+            if (file) {
+                const fileURL = URL.createObjectURL(file);
+                player.src = fileURL;
+                player.style.display = 'block';
+                statusLog.innerText = "Status: Local video loaded successfully!";
+            }
+        });
 
         async function togglePiP() {
             if (document.pictureInPictureElement) {
@@ -74,25 +74,7 @@
             }
         }
 
-        // 1. Push Loop: Sends local player time TO the server (when interacted with locally)
-        setInterval(async () => {
-            if (!currentKey || !player.src || isUpdatingFromServer) return;
-
-            const currentFrame = Math.floor(player.currentTime * FPS);
-            frameDisplay.innerText = currentFrame;
-
-            await fetch(`/api/sync/${currentKey}`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    currentFrame: currentFrame,
-                    isPlaying: !player.paused,
-                    fps: FPS
-                })
-            });
-        }, 100);
-
-        // 2. Poll/Pull Loop: Fetches updates FROM the server so the video automatically jumps to Roblox's frame
+        // Poll Loop: Checks server for frame updates associated with our key
         setInterval(async () => {
             if (!currentKey || !player.src) return;
 
@@ -103,14 +85,14 @@
                 const targetTime = state.currentFrame / state.fps;
                 frameDisplay.innerText = state.currentFrame;
 
-                // If the local video drifts from the server's frame by more than 0.2s, force-seek
-                if (Math.abs(player.currentTime - targetTime) > 0.2) {
+                // If Roblox changed the frame, jump the local video to match it
+                if (Math.abs(player.currentTime - targetTime) > 0.15) {
                     isUpdatingFromServer = true;
                     player.currentTime = targetTime;
-                    setTimeout(() => { isUpdatingFromServer = false; }, 200);
+                    setTimeout(() => { isUpdatingFromServer = false; }, 150);
                 }
 
-                // Sync play/pause state from server/Roblox
+                // Sync play/pause states
                 if (state.isPlaying && player.paused) {
                     player.play().catch(() => {});
                 } else if (!state.isPlaying && !player.paused) {
@@ -119,7 +101,7 @@
             } catch (err) {
                 console.error("Polling error:", err);
             }
-        }, 200);
+        }, 150);
     </script>
 </body>
 </html>
