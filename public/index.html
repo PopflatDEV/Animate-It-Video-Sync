@@ -31,7 +31,7 @@
         }
         #topStatusBtn:hover { background: #444; }
 
-        /* Desktop Only Pop-out Button */
+        /* Desktop Only Pop-out Button (Hidden on Mobile) */
         .desktop-only { display: none; }
         @media (min-width: 1024px) {
             .desktop-only { display: inline-block; background: #28a745; }
@@ -240,9 +240,17 @@
         }
 
         function openComputerPopout() {
+            // Block mobile devices explicitly via screen width check
+            if (window.innerWidth < 1024) {
+                return alert('The computer pop-out window feature is restricted to desktop computers only.');
+            }
             if (!currentKey || !currentFileUrl) {
                 return alert('Generate a key and load a video first!');
             }
+
+            // Automatically mute the main tab player so audio doesn't double-play
+            player.muted = true;
+
             const popoutWindow = window.open('', '_blank', 'width=800,height=600');
             popoutWindow.document.open();
             popoutWindow.document.write(`
