@@ -4,14 +4,39 @@
     <meta charset="UTF-8">
     <title>Animate It Video Sync</title>
     <style>
-        body { font-family: system-ui, sans-serif; background: #121212; color: #fff; padding: 2rem; max-width: 600px; margin: auto; }
+        body { font-family: system-ui, sans-serif; background: #121212; color: #fff; padding: 2rem; max-width: 600px; margin: auto; position: relative; }
         .box { background: #1e1e1e; padding: 1.5rem; border-radius: 8px; margin-bottom: 1rem; }
         input, button { padding: 10px; border-radius: 5px; border: none; margin-top: 8px; }
         button { background: #00a2ff; color: white; font-weight: bold; cursor: pointer; }
         button:hover { background: #0086d6; }
         #keyBox { width: 100%; background: #2c2c2c; color: #00ff88; font-family: monospace; }
-        video { width: 100%; border-radius: 8px; margin-top: 1rem; }
+        video { width: 100%; border-radius: 8px; margin-top: 1rem; display: none; }
         #statusLog { font-size: 0.85rem; color: #888; margin-top: 5px; }
+
+        /* Top-Right Status Badge Button */
+        #topStatusBtn {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            background: #333;
+            color: #00ff88;
+            border: 1px solid #444;
+            padding: 8px 14px;
+            border-radius: 20px;
+            font-size: 0.85rem;
+            font-weight: bold;
+            cursor: pointer;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+            z-index: 900;
+        }
+        #topStatusBtn:hover { background: #444; }
+
+        /* Desktop Only Pop-out Button */
+        .desktop-only { display: none; }
+        @media (min-width: 1024px) {
+            .desktop-only { display: inline-block; background: #28a745; }
+            .desktop-only:hover { background: #218838; }
+        }
 
         /* Status Modal Popup Styling */
         #statusModalOverlay {
@@ -44,6 +69,9 @@
     </style>
 </head>
 <body>
+    <!-- Top-Right Status Button -->
+    <button id="topStatusBtn" onclick="openStatusModal()">● Status</button>
+
     <h2>Animate It Video Sync</h2>
 
     <div class="box">
@@ -58,9 +86,8 @@
     </div>
 
     <div class="box">
-        <!-- Status Button -->
-        <button onclick="openStatusModal()" style="background: #6c757d;">Status</button>
         <button onclick="togglePiP()">Pop Out PiP</button>
+        <button class="desktop-only" onclick="openComputerPopout()">Pop Out Computer Window</button>
         
         <p style="margin-top:15px;">Current Synced Frame: <strong id="frameDisplay">0</strong> / <strong id="lengthDisplay">0</strong></p>
         <video id="player" controls playsinline></video>
@@ -77,7 +104,6 @@
                 <span>Server Lag (RTT): <strong id="lagDisplay" style="color:#00a2ff;">0 ms</strong></span>
             </div>
 
-            <!-- Bézier Curve Latency Graph Canvas -->
             <canvas id="lagGraph" width="450" height="90"></canvas>
         </div>
     </div>
@@ -100,7 +126,7 @@
 
         function openStatusModal() {
             statusModalOverlay.style.display = 'flex';
-            drawLagGraph(); // Redraw immediately when opened
+            drawLagGraph();
         }
 
         function closeStatusModal() {
@@ -213,6 +239,54 @@
             }
         }
 
+        function openComputerPopout() {
+            if (!currentKey || !currentFileUrl) {
+                return alert('Generate a key and load a video first!');
+            }
+            const popoutWindow = window.open('', '_blank', 'width=800,height=600');
+            popoutWindow.document.open();
+            popoutWindow.document.write(`
+                <!DOCTYPE html>
+                <html>
+                <head><title>Animate It - Desktop Sync Player</title></head>
+                <body style="background:#000; margin:0; display:flex; justify-content:center; align-items:center; height:100vh; overflow:hidden;">
+                    <video id="popoutPlayer" controls playsinline style="width:100%; height:100%; object-fit:contain;"></video>
+                    <script>
+                        const v = document.getElementById('popoutPlayer');
+                        const key = "${currentKey}";
+                        const fps = ${FPS};
+                        let lastFrame = -1;
+                        
+                        setInterval(async () => {
+                            try {
+                                const res = await fetch('/api/status/' + key);
+                                if (!res.ok) return;
+                                const state = await res.json();
+                                if (state.currentFrame !== lastFrame) {
+                                    lastFrame = state.currentFrame;
+                                    const targetTime = state.currentFrame / fps;
+                                    if (Math.abs(v.currentTime - targetTime) > 0.15) v.currentTime = targetTime;
+                                }
+                                if (state.isPlaying && v.paused) v.play().catch(()=>{});
+                                else if (!state.isPlaying && !v.paused) v.pause();
+                            } catch(e) {}
+                        }, 150);
+                    <\/script>
+                </body>
+                </html>
+            `);
+            popoutWindow.document.close();
+
+            const popoutVideo = popoutWindow.document.getElementById('popoutPlayer');
+            if (popoutVideo) {
+                popoutVideo.src = currentFileUrl;
+                popoutVideo.currentTime = player.currentTime;
+                if (!player.paused) {
+                    popoutVideo.play().catch(() => {});
+                }
+            }
+        }
+
         // Active Viewer & Lag Polling Loop
         setInterval(async () => {
             try {
@@ -233,7 +307,6 @@
                 latencyHistory.push(latency);
                 lagDisplay.innerText = latency + " ms";
                 
-                // Redraw graph if modal is open
                 if (statusModalOverlay.style.display === 'flex') {
                     drawLagGraph();
                 }
