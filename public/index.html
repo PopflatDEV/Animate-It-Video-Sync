@@ -30,15 +30,18 @@
 
     <div class="box">
         <button onclick="togglePiP()">Pop Out Picture-in-Picture (PiP)</button>
-        <p>Current Synced Frame: <strong id="frameDisplay">0</strong></p>
+        <p>Current Synced Frame: <strong id="frameDisplay">0</strong> / <strong id="lengthDisplay">0</strong></p>
         <video id="player" controls></video>
     </div>
 
     <script>
         let currentKey = '';
+        // Unique browser instance token to lock session control and prevent key hijacking
+        const clientToken = Math.random().toString(36.substring(2));
         const FPS = 30;
         const player = document.getElementById('player');
         const frameDisplay = document.getElementById('frameDisplay');
+        const lengthDisplay = document.getElementById('lengthDisplay');
         const statusLog = document.getElementById('statusLog');
         
         let isUpdatingFromServer = false;
@@ -49,13 +52,12 @@
                 const data = await res.json();
                 currentKey = data.key;
                 document.getElementById('keyBox').value = currentKey;
-                statusLog.innerText = "Status: Key active. Load your local video file below.";
+                statusLog.innerText = "Status: Key active and locked to your browser session.";
             } catch (err) {
                 statusLog.innerText = "Status: Failed to generate key.";
             }
         }
 
-        // Load video locally from user's machine using URL.createObjectURL (Zero server storage)
         document.getElementById('fileInput').addEventListener('change', function(event) {
             const file = event.target.files[0];
             if (file) {
@@ -66,6 +68,22 @@
             }
         });
 
+        // Push total frame length to server once video metadata loads
+        player.addEventListener('loadedmetadata', async () => {
+            if (!currentKey) return;
+            const totalFrames = Math.floor(player.duration * FPS);
+            lengthDisplay.innerText = totalFrames;
+
+            await fetch(`/api/sync/${currentKey}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    videoFrameLength: totalFrames,
+                    clientToken: clientToken
+                })
+            });
+        });
+
         async function togglePiP() {
             if (document.pictureInPictureElement) {
                 await document.exitPictureInPicture();
@@ -74,25 +92,27 @@
             }
         }
 
-        // Poll Loop: Checks server for frame updates associated with our key
+        // Poll Loop: Checks server for frame updates without resetting playback loops
         setInterval(async () => {
             if (!currentKey || !player.src) return;
 
             try {
                 const res = await fetch(`/api/status/${currentKey}`);
+                if (!res.ok) return;
                 const state = await res.json();
 
                 const targetTime = state.currentFrame / state.fps;
                 frameDisplay.innerText = state.currentFrame;
+                lengthDisplay.innerText = state.videoFrameLength || 0;
 
-                // If Roblox changed the frame, jump the local video to match it
-                if (Math.abs(player.currentTime - targetTime) > 0.15) {
+                // Only seek if drift is noticeable (> 0.2s) to prevent stutter/looping bugs
+                if (Math.abs(player.currentTime - targetTime) > 0.2) {
                     isUpdatingFromServer = true;
                     player.currentTime = targetTime;
-                    setTimeout(() => { isUpdatingFromServer = false; }, 150);
+                    setTimeout(() => { isUpdatingFromServer = false; }, 200);
                 }
 
-                // Sync play/pause states
+                // Handle play/pause cleanly
                 if (state.isPlaying && player.paused) {
                     player.play().catch(() => {});
                 } else if (!state.isPlaying && !player.paused) {
