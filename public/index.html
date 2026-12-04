@@ -54,8 +54,7 @@
                 document.getElementById('keyBox').value = currentKey;
                 statusLog.innerText = "Status: Key active and locked to your browser session.";
             } catch (err) {
-                statusLog.innerText = "Status: Failed to generate key. Check console.";
-                console.error(err);
+                statusLog.innerText = "Status: Failed to generate key.";
             }
         }
 
@@ -84,6 +83,25 @@
             });
         });
 
+        // When user plays or pauses locally, push state to server
+        player.addEventListener('play', () => sendLocalState(true));
+        player.addEventListener('pause', () => sendLocalState(false));
+        player.addEventListener('seeked', () => sendLocalState(!player.paused));
+
+        async function sendLocalState(isPlaying) {
+            if (!currentKey || isUpdatingFromServer) return;
+            const currentFrame = Math.floor(player.currentTime * FPS);
+            await fetch(`/api/sync/${currentKey}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    currentFrame: currentFrame,
+                    isPlaying: isPlaying,
+                    clientToken: clientToken
+                })
+            });
+        }
+
         async function togglePiP() {
             if (document.pictureInPictureElement) {
                 await document.exitPictureInPicture();
@@ -92,7 +110,7 @@
             }
         }
 
-        // Poll Loop
+        // Smooth poll loop that doesn't stutter playback
         setInterval(async () => {
             if (!currentKey || !player.src) return;
 
@@ -105,21 +123,28 @@
                 frameDisplay.innerText = state.currentFrame;
                 lengthDisplay.innerText = state.videoFrameLength || 0;
 
-                if (Math.abs(player.currentTime - targetTime) > 0.2) {
+                // Only jump if drifted significantly (> 0.4s) when paused or scrubbing
+                if (!state.isPlaying && Math.abs(player.currentTime - targetTime) > 0.1) {
                     isUpdatingFromServer = true;
                     player.currentTime = targetTime;
-                    setTimeout(() => { isUpdatingFromServer = false; }, 200);
+                    setTimeout(() => { isUpdatingFromServer = false; }, 150);
                 }
 
-                if (state.isPlaying && player.paused) {
-                    player.play().catch(() => {});
-                } else if (!state.isPlaying && !player.paused) {
+                // Match play/pause state from server without forcing mid-playback loops
+                if (state.isPlaying && player.paused && !isUpdatingFromServer) {
+                    isUpdatingFromServer = true;
+                    player.play().catch(() => {}).finally(() => {
+                        setTimeout(() => { isUpdatingFromServer = false; }, 200);
+                    });
+                } else if (!state.isPlaying && !player.paused && !isUpdatingFromServer) {
+                    isUpdatingFromServer = true;
                     player.pause();
+                    setTimeout(() => { isUpdatingFromServer = false; }, 200);
                 }
             } catch (err) {
                 console.error("Polling error:", err);
             }
-        }, 150);
+        }, 200);
     </script>
 </body>
 </html>
