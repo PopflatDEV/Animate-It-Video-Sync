@@ -15,8 +15,7 @@ app.post('/api/create-session', (req, res) => {
         currentFrame: 0,
         videoFrameLength: 0,
         isPlaying: false,
-        fps: 30,
-        ownerToken: null
+        fps: 30
     };
     console.log(`[Server] Created new session key: ${key}`);
     res.json({ key: key });
@@ -24,27 +23,18 @@ app.post('/api/create-session', (req, res) => {
 
 app.post('/api/sync/:key', (req, res) => {
     const sessionKey = req.params.key;
-    const { currentFrame, videoFrameLength, isPlaying, fps, clientToken } = req.body;
+    const { currentFrame, videoFrameLength, isPlaying, fps } = req.body;
 
     if (!sessions[sessionKey]) {
         sessions[sessionKey] = {
             currentFrame: 0,
             videoFrameLength: 0,
             isPlaying: false,
-            fps: 30,
-            ownerToken: clientToken || null
+            fps: 30
         };
     }
 
     const session = sessions[sessionKey];
-
-    if (!session.ownerToken && clientToken) {
-        session.ownerToken = clientToken;
-    }
-
-    if (session.ownerToken && clientToken && session.ownerToken !== clientToken) {
-        return res.status(403).json({ error: "Unauthorized: Session key is locked by another client." });
-    }
 
     if (currentFrame !== undefined) session.currentFrame = currentFrame;
     if (videoFrameLength !== undefined) session.videoFrameLength = videoFrameLength;
