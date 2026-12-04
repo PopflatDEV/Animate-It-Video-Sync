@@ -17,6 +17,8 @@
             .desktop-only { display: inline-block; background: #28a745; }
             .desktop-only:hover { background: #218838; }
         }
+        .stats-grid { display: flex; justify-content: space-between; background: #161616; padding: 10px; border-radius: 6px; margin-top: 10px; font-size: 0.9rem; }
+        canvas { width: 100%; height: 80px; background: #111; border-radius: 6px; margin-top: 10px; display: block; }
     </style>
 </head>
 <body>
@@ -36,20 +38,84 @@
     <div class="box">
         <button onclick="togglePiP()">Pop Out Picture-in-Picture (PiP)</button>
         <button class="desktop-only" onclick="openComputerPopout()">Pop Out Computer Window</button>
-        <p>Current Synced Frame: <strong id="frameDisplay">0</strong> / <strong id="lengthDisplay">0</strong></p>
+        
+        <div class="stats-grid">
+            <span>Active Viewers: <strong id="activeUsersDisplay" style="color:#00ff88;">1</strong></span>
+            <span>Server Lag (RTT): <strong id="lagDisplay" style="color:#00a2ff;">0 ms</strong></span>
+        </div>
+
+        <!-- Bézier Curve Latency Graph Canvas -->
+        <canvas id="lagGraph" width="500" height="80"></canvas>
+
+        <p style="margin-top:15px;">Current Synced Frame: <strong id="frameDisplay">0</strong> / <strong id="lengthDisplay">0</strong></p>
         <video id="player" controls playsinline></video>
     </div>
 
     <script>
         let currentKey = '';
+        let currentFileUrl = '';
         const FPS = 30;
         const player = document.getElementById('player');
         const frameDisplay = document.getElementById('frameDisplay');
         const lengthDisplay = document.getElementById('lengthDisplay');
         const statusLog = document.getElementById('statusLog');
+        const activeUsersDisplay = document.getElementById('activeUsersDisplay');
+        const lagDisplay = document.getElementById('lagDisplay');
         
         let isUpdatingFromServer = false;
         let lastKnownServerFrame = -1;
+        const latencyHistory = new Array(30).fill(0);
+
+        // Render Bézier curve lag graph onto canvas
+        function drawLagGraph() {
+            const canvas = document.getElementById('lagGraph');
+            const ctx = canvas.getContext('2d');
+            const width = canvas.width;
+            const height = canvas.height;
+
+            ctx.clearRect(0, 0, width, height);
+
+            // Draw background grid lines
+            ctx.strokeStyle = '#222';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(0, height / 2); ctx.lineTo(width, height / 2);
+            ctx.stroke();
+
+            if (latencyHistory.length < 2) return;
+
+            const maxLag = Math.max(200, ...latencyHistory); // dynamic scale, min 200ms peak
+            const step = width / (latencyHistory.length - 1);
+
+            // Map history points to canvas coordinates
+            const points = latencyHistory.map((val, index) => {
+                const x = index * step;
+                const y = height - (val / maxLag) * (height - 15) - 10;
+                return { x, y };
+            });
+
+            // Draw Smooth Cubic Bézier Curve
+            ctx.strokeStyle = '#00ff88';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(points[0].x, points[0].y);
+
+            for (let i = 0; i < points.length - 1; i++) {
+                const xc = (points[i].x + points[i + 1].x) / 2;
+                const yc = (points[i].y + points[i + 1].y) / 2;
+                ctx.quadraticCurveTo(points[i].x, points[i].y, xc, yc);
+            }
+            if (points.length > 1) {
+                ctx.lineTo(points[points.length - 1].x, points[points.length - 1].y);
+            }
+            ctx.stroke();
+
+            // Draw gradient fill under the curve
+            ctx.lineTo(width, height);
+            ctx.lineTo(0, height);
+            ctx.fillStyle = 'rgba(0, 255, 136, 0.05)';
+            ctx.fill();
+        }
 
         async function generateKey() {
             try {
@@ -67,8 +133,9 @@
         document.getElementById('fileInput').addEventListener('change', function(event) {
             const file = event.target.files[0];
             if (file) {
-                const fileURL = URL.createObjectURL(file);
-                player.src = fileURL;
+                if (currentFileUrl) URL.revokeObjectURL(currentFileUrl);
+                currentFileUrl = URL.createObjectURL(file);
+                player.src = currentFileUrl;
                 player.style.display = 'block';
                 statusLog.innerText = "Status: Local video loaded successfully!";
             }
@@ -97,10 +164,7 @@
             await fetch(`/api/sync/${currentKey}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    currentFrame: currentFrame,
-                    isPlaying: isPlaying
-                })
+                body: JSON.stringify({ currentFrame: currentFrame, isPlaying: isPlaying })
             });
         }
 
@@ -113,15 +177,17 @@
         }
 
         function openComputerPopout() {
-            if (!currentKey || !player.src) {
+            if (!currentKey || !currentFileUrl) {
                 return alert('Generate a key and load a video first!');
             }
             const popoutWindow = window.open('', '_blank', 'width=800,height=600');
+            popoutWindow.document.open();
             popoutWindow.document.write(`
+                <!DOCTYPE html>
                 <html>
                 <head><title>Animate It - Desktop Sync Player</title></head>
-                <body style="background:#000; margin:0; display:flex; justify-content:center; align-items:center; height:100vh;">
-                    <video id="popoutPlayer" src="${player.src}" controls playsinline style="width:100%; max-height:100vh;"></video>
+                <body style="background:#000; margin:0; display:flex; justify-content:center; align-items:center; height:100vh; overflow:hidden;">
+                    <video id="popoutPlayer" controls playsinline style="width:100%; height:100%; object-fit:contain;"></video>
                     <script>
                         const v = document.getElementById('popoutPlayer');
                         const key = "${currentKey}";
@@ -131,16 +197,13 @@
                         setInterval(async () => {
                             try {
                                 const res = await fetch('/api/status/' + key);
+                                if (!res.ok) return;
                                 const state = await res.json();
-                                
                                 if (state.currentFrame !== lastFrame) {
                                     lastFrame = state.currentFrame;
                                     const targetTime = state.currentFrame / fps;
-                                    if (Math.abs(v.currentTime - targetTime) > 0.15) {
-                                        v.currentTime = targetTime;
-                                    }
+                                    if (Math.abs(v.currentTime - targetTime) > 0.15) v.currentTime = targetTime;
                                 }
-                                
                                 if (state.isPlaying && v.paused) v.play().catch(()=>{});
                                 else if (!state.isPlaying && !v.paused) v.pause();
                             } catch(e) {}
@@ -149,14 +212,40 @@
                 </body>
                 </html>
             `);
+            popoutWindow.document.close();
+
+            const popoutVideo = popoutWindow.document.getElementById('popoutPlayer');
+            if (popoutVideo) {
+                popoutVideo.src = currentFileUrl;
+                popoutVideo.currentTime = player.currentTime;
+                if (!player.paused) popoutVideo.play().catch(() => {});
+            }
         }
 
-        // Poll Loop
+        // Active Viewer & Lag Polling Loop
         setInterval(async () => {
+            // 1. Fetch Active User Count
+            try {
+                const statsRes = await fetch('/api/stats');
+                const statsData = await statsRes.json();
+                activeUsersDisplay.innerText = statsData.activeUsers;
+            } catch (e) {}
+
+            // 2. Poll Status & Measure Latency (RTT)
             if (!currentKey || !player.src) return;
 
+            const startTime = performance.now();
             try {
                 const res = await fetch(`/api/status/${currentKey}`);
+                const endTime = performance.now();
+                const latency = Math.round(endTime - startTime);
+
+                // Push to latency rolling history array
+                latencyHistory.shift();
+                latencyHistory.push(latency);
+                lagDisplay.innerText = latency + " ms";
+                drawLagGraph();
+
                 if (!res.ok) return;
                 const state = await res.json();
 
@@ -177,17 +266,17 @@
                 if (state.isPlaying && player.paused && !isUpdatingFromServer) {
                     isUpdatingFromServer = true;
                     player.play().catch(() => {}).finally(() => {
-                        setTimeout(() => { isUpdatingFromServer = false; }, 150);
+                        setTimeout(() => { isUpdatingFromServer = false; }, 200);
                     });
                 } else if (!state.isPlaying && !player.paused && !isUpdatingFromServer) {
                     isUpdatingFromServer = true;
                     player.pause();
-                    setTimeout(() => { isUpdatingFromServer = false; }, 150);
+                    setTimeout(() => { isUpdatingFromServer = false; }, 200);
                 }
             } catch (err) {
                 console.error("Polling error:", err);
             }
-        }, 150);
+        }, 200);
     </script>
 </body>
 </html>
