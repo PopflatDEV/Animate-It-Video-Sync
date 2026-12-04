@@ -15,7 +15,8 @@ app.post('/api/create-session', (req, res) => {
         currentFrame: 0,
         videoFrameLength: 0,
         isPlaying: false,
-        fps: 30
+        fps: 30,
+        lastActive: Date.now()
     };
     console.log(`[Server] Created new session key: ${key}`);
     res.json({ key: key });
@@ -30,11 +31,13 @@ app.post('/api/sync/:key', (req, res) => {
             currentFrame: 0,
             videoFrameLength: 0,
             isPlaying: false,
-            fps: 30
+            fps: 30,
+            lastActive: Date.now()
         };
     }
 
     const session = sessions[sessionKey];
+    session.lastActive = Date.now();
 
     if (currentFrame !== undefined) session.currentFrame = currentFrame;
     if (videoFrameLength !== undefined) session.videoFrameLength = videoFrameLength;
@@ -50,7 +53,22 @@ app.get('/api/status/:key', (req, res) => {
     if (!session) {
         return res.status(404).json({ error: "Session not found" });
     }
+    session.lastActive = Date.now();
     return res.status(200).json(session);
+});
+
+// New Stats Endpoint: Counts sessions active in the last 10 seconds
+app.get('/api/stats', (req, res) => {
+    const now = Date.now();
+    let activeUsers = 0;
+    
+    for (const key in sessions) {
+        if (now - sessions[key].lastActive < 10000) {
+            activeUsers++;
+        }
+    }
+    
+    res.json({ activeUsers: Math.max(1, activeUsers) });
 });
 
 app.get('/', (req, res) => {
