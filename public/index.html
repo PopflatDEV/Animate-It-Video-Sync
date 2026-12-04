@@ -28,7 +28,7 @@
     </div>
 
     <div class="box">
-        <label>Select Local Video File:</label><br>
+        <label>Select Local Video File (H.264 .mp4 recommended):</label><br>
         <input type="file" id="fileInput" accept="video/*">
         <div id="statusLog">Status: Waiting for key and local video selection</div>
     </div>
@@ -37,7 +37,7 @@
         <button onclick="togglePiP()">Pop Out Picture-in-Picture (PiP)</button>
         <button class="desktop-only" onclick="openComputerPopout()">Pop Out Computer Window</button>
         <p>Current Synced Frame: <strong id="frameDisplay">0</strong> / <strong id="lengthDisplay">0</strong></p>
-        <video id="player" controls></video>
+        <video id="player" controls playsinline></video>
     </div>
 
     <script>
@@ -82,9 +82,7 @@
             await fetch(`/api/sync/${currentKey}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    videoFrameLength: totalFrames
-                })
+                body: JSON.stringify({ videoFrameLength: totalFrames })
             });
         });
 
@@ -123,7 +121,7 @@
                 <html>
                 <head><title>Animate It - Desktop Sync Player</title></head>
                 <body style="background:#000; margin:0; display:flex; justify-content:center; align-items:center; height:100vh;">
-                    <video id="popoutPlayer" src="${player.src}" controls style="width:100%; max-height:100vh;"></video>
+                    <video id="popoutPlayer" src="${player.src}" controls playsinline style="width:100%; max-height:100vh;"></video>
                     <script>
                         const v = document.getElementById('popoutPlayer');
                         const key = "${currentKey}";
@@ -153,7 +151,7 @@
             `);
         }
 
-        // Poll Loop: Updates whenever the server's frame changes
+        // Poll Loop
         setInterval(async () => {
             if (!currentKey || !player.src) return;
 
@@ -165,7 +163,6 @@
                 frameDisplay.innerText = state.currentFrame;
                 lengthDisplay.innerText = state.videoFrameLength || 0;
 
-                // Jump to the frame if Roblox updated it to a new number
                 if (state.currentFrame !== lastKnownServerFrame) {
                     lastKnownServerFrame = state.currentFrame;
                     const targetTime = state.currentFrame / state.fps;
@@ -177,7 +174,6 @@
                     }
                 }
 
-                // Sync play/pause cleanly
                 if (state.isPlaying && player.paused && !isUpdatingFromServer) {
                     isUpdatingFromServer = true;
                     player.play().catch(() => {}).finally(() => {
