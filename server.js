@@ -1,31 +1,79 @@
-// Inside your HTML file's setInterval loop:
-setInterval(async () => {
-    if (!currentKey || !player.src) return;
+const express = require('express');
+const path = require('path');
+const multer = require('multer');
+const crypto = require('crypto');
 
-    try {
-        const res = await fetch(`/api/status/${currentKey}`);
-        if (res.ok) {
-            const data = await res.json();
-            
-            // Print to browser F12 console to verify data is arriving
-            console.log("Polling received frame:", data.currentFrame);
+const app = express();
 
-            frameDisplay.innerText = data.currentFrame;
+// Middleware
+app.use(express.json());
+app.use(express.static(path.join(__dirname, 'public')));
+app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
-            const targetTime = data.currentFrame / FPS;
+// Configure Multer for handling file uploads
+const upload = multer({ dest: 'uploads/' });
 
-            // Only seek if the video metadata is loaded and drift is noticeable
-            if (player.readyState >= 1 && Math.abs(player.currentTime - targetTime) > 0.2) {
-                player.currentTime = targetTime;
-            }
+// In-memory session store
+const sessions = {};
 
-            if (data.isPlaying && player.paused) {
-                player.play().catch(err => console.log("Autoplay blocked:", err));
-            } else if (!data.isPlaying && !player.paused) {
-                player.pause();
-            }
-        }
-    } catch (err) {
-        console.error("Polling fetch error:", err);
+// 1. Generate a new session key
+app.post('/api/create-session', (req, res) => {
+    const key = crypto.randomBytes(16).toString('hex');
+    sessions[key] = {
+        currentFrame: 0,
+        isPlaying: false,
+        fps: 30,
+        mediaUrl: null
+    };
+    console.log(`[Server] Created new session key: ${key}`);
+    res.json({ key: key });
+});
+
+// 2. Upload media file for a specific session
+app.post('/api/upload/:key', upload.single('media'), (req, res) => {
+    const sessionKey = req.params.key;
+    
+    if (!sessions[sessionKey]) {
+        return res.status(404).json({ error: "Invalid session key" });
     }
-}, 100);
+
+    if (!req.file) {
+        return res.status(400).json({ error: "No file uploaded" });
+    }
+
+    sessions[sessionKey].mediaUrl = `/uploads/${req.file.filename}`;
+    console.log(`[Server] Media uploaded for session ${sessionKey}: ${req.file.filename}`);
+
+    res.json({ success: true, mediaUrl: sessions[sessionKey].mediaUrl });
+});
+
+// 3. Receive sync updates from Roblox or the Web Player
+app.post('/api/sync/:key', (req, res) => {
+    const sessionKey = req.params.key;
+    const { currentFrame, isPlaying, fps } = req.body;
+
+    if (!sessions[sessionKey]) {
+        sessions[sessionKey] = { currentFrame: 0, isPlaying: false, fps: 30, mediaUrl: null };
+    }
+
+    sessions[sessionKey].currentFrame = currentFrame !== undefined ? currentFrame : sessions[sessionKey].currentFrame;
+    sessions[sessionKey].isPlaying = isPlaying !== undefined ? isPlaying : sessions[sessionKey].isPlaying;
+    sessions[sessionKey].fps = fps !== undefined ? fps : sessions[sessionKey].fps;
+
+    return res.status(200).json({ success: true, state: sessions[sessionKey] });
+});
+
+// 4. Status endpoint for polling state
+app.get('/api/status/:key', (req, res) => {
+    const sessionKey = req.params.key;
+    const session = sessions[sessionKey] || { currentFrame: 0, isPlaying: false, fps: 30, mediaUrl: null };
+    return res.status(200).json(session);
+});
+
+// Fallback route to serve index.html
+app.get('/', (req, res) => {
+    res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => console.log(`[Server] Running on port ${PORT}`));
