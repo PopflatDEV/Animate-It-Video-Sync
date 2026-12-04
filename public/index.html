@@ -1,34 +1,54 @@
-<video id="videoPlayer" src="your-video-file.mp4" controls></video>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Animate-It Video Sync Player</title>
+    <style>
+        body { font-family: Arial, sans-serif; text-align: center; background: #111; color: #fff; margin-top: 50px; }
+        video { width: 80%; max-width: 800px; border-radius: 8px; border: 2px solid #444; }
+    </style>
+</head>
+<body>
 
-<script>
-    const sessionKey = "YOUR_CONNECTION_KEY_HERE"; // Paste your active key here
-    const videoElement = document.getElementById("videoPlayer");
+    <h1>Render Video Sync Player</h1>
+    <p>Waiting for Roblox synchronization...</p>
 
-    async function pollVideoSync() {
-        try {
-            const response = await fetch(`/api/status/${sessionKey}`);
-            if (response.ok) {
-                const data = await response.json();
-                const fps = data.fps || 30;
-                const targetTime = data.currentFrame / fps;
+    <!-- Your video element -->
+    <video id="videoPlayer" src="your-video-file.mp4" controls muted></video>
 
-                // Sync time if drift exceeds 0.2 seconds
-                if (Math.abs(videoElement.currentTime - targetTime) > 0.2) {
-                    videoElement.currentTime = targetTime;
+    <script>
+        const sessionKey = "YOUR_CONNECTION_KEY_HERE"; // Paste your active key here
+        const videoElement = document.getElementById("videoPlayer");
+
+        async function pollVideoSync() {
+            try {
+                const response = await fetch(`/api/status/${sessionKey}`);
+                if (response.ok) {
+                    const data = await response.json();
+                    const fps = data.fps || 30;
+                    const targetTime = data.currentFrame / fps;
+
+                    // Sync time if drift exceeds 0.2 seconds
+                    if (Math.abs(videoElement.currentTime - targetTime) > 0.2) {
+                        videoElement.currentTime = targetTime;
+                    }
+
+                    // Sync play/pause state
+                    if (data.isPlaying && videoElement.paused) {
+                        videoElement.play().catch(() => {});
+                    } else if (!data.isPlaying && !videoElement.paused) {
+                        videoElement.pause();
+                    }
                 }
-
-                // Sync play/pause state
-                if (data.isPlaying && videoElement.paused) {
-                    videoElement.play().catch(() => {});
-                } else if (!data.isPlaying && !videoElement.paused) {
-                    videoElement.pause();
-                }
+            } catch (err) {
+                console.error("Polling error:", err);
             }
-        } catch (err) {
-            console.error("Polling error:", err);
         }
-    }
 
-    // Poll the server every 100ms for smooth playback
-    setInterval(pollVideoSync, 100);
-</script>
+        // Poll the server every 100ms for smooth playback
+        setInterval(pollVideoSync, 100);
+    </script>
+
+</body>
+</html>
