@@ -180,14 +180,19 @@
 
         async function generateKey() {
             try {
-                const res = await fetch('/api/create-session', { method: 'POST' });
-                if (!res.ok) throw new Error('Server error');
+                statusLog.innerText = "Status: Generating key...";
+                const res = await fetch(`${window.location.origin}/api/create-session`, { 
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' }
+                });
+                if (!res.ok) throw new Error(`Server responded with status ${res.status}`);
                 const data = await res.json();
                 currentKey = data.key;
                 document.getElementById('keyBox').value = currentKey;
                 statusLog.innerText = "Status: Key active. Ready to sync with Roblox.";
             } catch (err) {
-                statusLog.innerText = "Status: Failed to generate key.";
+                console.error("Key generation error:", err);
+                statusLog.innerText = "Status: Failed to generate key. Check server connection.";
             }
         }
 
@@ -207,7 +212,7 @@
             const totalFrames = Math.floor(player.duration * FPS);
             lengthDisplay.innerText = totalFrames;
 
-            await fetch(`/api/sync/${currentKey}`, {
+            await fetch(`${window.location.origin}/api/sync/${currentKey}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ videoFrameLength: totalFrames })
@@ -222,7 +227,7 @@
             if (!currentKey || isUpdatingFromServer) return;
             const currentFrame = Math.floor(player.currentTime * FPS);
             lastKnownServerFrame = currentFrame;
-            await fetch(`/api/sync/${currentKey}`, {
+            await fetch(`${window.location.origin}/api/sync/${currentKey}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ currentFrame: currentFrame, isPlaying: isPlaying })
@@ -260,6 +265,7 @@
                     <script>
                         const v = document.getElementById('popoutPlayer');
                         const key = "${currentKey}";
+                        const origin = "${window.location.origin}";
                         const fps = ${FPS};
                         let lastFrame = -1;
                         let videoSrc = "${currentFileUrl}";
@@ -277,10 +283,9 @@
 
                         v.src = videoSrc;
 
-                        // Unthrottled sync loop using a Web Worker timer trick / high frequency check
                         async function syncLoop() {
                             try {
-                                const res = await fetch('/api/status/' + key);
+                                const res = await fetch(origin + '/api/status/' + key);
                                 if (res.ok) {
                                     const state = await res.json();
                                     if (state.currentFrame !== lastFrame) {
@@ -299,7 +304,7 @@
                             } catch(e) {}
                         }
 
-                        // Use Web Worker timer interval to bypass background tab/window throttling completely
+                        // Background Web Worker ticker to bypass window throttling
                         const blob = new Blob([`
                             setInterval(() => { postMessage('tick'); }, 50);
                         `], { type: 'application/javascript' });
@@ -324,7 +329,7 @@
         // Active Viewer & Lag Polling Loop
         setInterval(async () => {
             try {
-                const statsRes = await fetch('/api/stats');
+                const statsRes = await fetch(`${window.location.origin}/api/stats`);
                 const statsData = await statsRes.json();
                 activeUsersDisplay.innerText = statsData.activeUsers;
             } catch (e) {}
@@ -333,7 +338,7 @@
 
             const startTime = performance.now();
             try {
-                const res = await fetch(`/api/status/${currentKey}`);
+                const res = await fetch(`${window.location.origin}/api/status/${currentKey}`);
                 const endTime = performance.now();
                 const latency = Math.round(endTime - startTime);
 
