@@ -12,9 +12,10 @@
         .copy-btn { background: #28a745; margin-left: 8px; }
         .copy-btn:hover { background: #218838; }
         .key-row { display: flex; align-items: center; }
-        #keyBox { flex: 1; background: #2c2c2c; color: #00ff88; font-family: monospace; cursor: pointer; }
+        #keyBox { flex: 1; background: #2c2c2c; color: #00ff88; font-family: monospace; }
         video { width: 100%; border-radius: 8px; margin-top: 1rem; display: none; }
         #statusLog { font-size: 0.85rem; color: #888; margin-top: 5px; }
+        #debugBanner { background: #331111; color: #ff8888; padding: 10px; border-radius: 5px; margin-bottom: 1rem; font-size: 0.85rem; font-family: monospace; display: none; }
 
         /* Top-Right Status Badge Button */
         #topStatusBtn {
@@ -74,10 +75,13 @@
 
     <h2>Animate It Video Sync</h2>
 
+    <!-- Visible Debug Box for Troubleshooting -->
+    <div id="debugBanner">Debug Log: Ready</div>
+
     <div class="box">
         <button onclick="generateKey()">1. Generate Connection Key</button>
         <div class="key-row">
-            <input type="text" id="keyBox" readonly placeholder="Click above to generate key..." onclick="copyKey()">
+            <input type="text" id="keyBox" readonly placeholder="Click above to generate key...">
             <button class="copy-btn" onclick="copyKey()">Copy Key</button>
         </div>
     </div>
@@ -112,6 +116,13 @@
     </div>
 
     <script>
+        const debugBanner = document.getElementById('debugBanner');
+        function showDebug(msg) {
+            console.log(msg);
+            debugBanner.style.display = 'block';
+            debugBanner.innerText = "Debug: " + msg;
+        }
+
         let currentKey = '';
         let currentFileUrl = '';
         const FPS = 30;
@@ -139,13 +150,17 @@
 
         function copyKey() {
             const keyBox = document.getElementById('keyBox');
-            if (!keyBox.value) return;
+            if (!keyBox.value) {
+                alert('No key generated yet!');
+                return;
+            }
             navigator.clipboard.writeText(keyBox.value).then(() => {
+                showDebug("Key successfully copied to clipboard!");
                 const oldText = statusLog.innerText;
                 statusLog.innerText = "Status: Key copied to clipboard!";
                 setTimeout(() => { statusLog.innerText = oldText; }, 2000);
             }).catch(err => {
-                console.error('Failed to copy text: ', err);
+                showDebug("Copy failed: " + err);
             });
         }
 
@@ -157,7 +172,6 @@
             const height = canvas.height;
 
             ctx.clearRect(0, 0, width, height);
-
             ctx.strokeStyle = '#222';
             ctx.lineWidth = 1;
             ctx.beginPath();
@@ -189,7 +203,6 @@
                 ctx.lineTo(points[points.length - 1].x, points[points.length - 1].y);
             }
             ctx.stroke();
-
             ctx.lineTo(width, height);
             ctx.lineTo(0, height);
             ctx.fillStyle = 'rgba(0, 255, 136, 0.05)';
@@ -198,19 +211,26 @@
 
         async function generateKey() {
             try {
+                showDebug("Sending POST request to /api/create-session...");
                 statusLog.innerText = "Status: Generating key...";
+                
                 const res = await fetch('/api/create-session', { 
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' }
                 });
-                if (!res.ok) throw new Error(`Server error: ${res.status}`);
+
+                showDebug("Response received. Status: " + res.status);
+                if (!res.ok) throw new Error(`Server error status: ${res.status}`);
+                
                 const data = await res.json();
+                showDebug("JSON parsed successfully. Key: " + data.key);
+
                 currentKey = data.key;
                 document.getElementById('keyBox').value = currentKey;
                 statusLog.innerText = "Status: Key active. Ready to sync with Roblox.";
             } catch (err) {
-                console.error("Key generation error:", err);
-                statusLog.innerText = "Status: Failed to generate key. Check console.";
+                showDebug("ERROR in generateKey: " + err.message);
+                statusLog.innerText = "Status: Failed to generate key.";
             }
         }
 
