@@ -145,6 +145,7 @@
             const height = canvas.height;
 
             ctx.clearRect(0, 0, width, height);
+
             ctx.strokeStyle = '#222';
             ctx.lineWidth = 1;
             ctx.beginPath();
@@ -176,6 +177,7 @@
                 ctx.lineTo(points[points.length - 1].x, points[points.length - 1].y);
             }
             ctx.stroke();
+
             ctx.lineTo(width, height);
             ctx.lineTo(0, height);
             ctx.fillStyle = 'rgba(0, 255, 136, 0.05)';
@@ -270,7 +272,7 @@
 
             player.muted = true;
 
-            popoutWindowRef = window.open('', '_blank', 'width=800,height=600');
+            popoutWindowRef = window.open('', '_blank', 'width=800,height=600,resizable=yes,scrollbars=yes');
             popoutWindowRef.document.open();
             popoutWindowRef.document.write(
                 '<!DOCTYPE html>' +
@@ -284,6 +286,7 @@
                         'const fps = ' + FPS + ';' +
                         'let lastFrame = -1;' +
                         'let isSyncing = false;' +
+                        'v.src = "' + currentFileUrl + '";' +
                         'async function syncLoop() {' +
                             'if (isSyncing) return;' +
                             'isSyncing = true;' +
@@ -293,11 +296,10 @@
                                     'const state = await res.json();' +
                                     'const targetFps = state.fps || fps;' +
                                     'const targetTime = state.currentFrame / targetFps;' +
-                                    // Auto-correct drift if greater than 0.25 seconds or if stalled
+                                    // Self-healing drift correction (>0.25s gap fixes itself)
                                     'if (Math.abs(v.currentTime - targetTime) > 0.25) {' +
                                         'v.currentTime = targetTime;' +
                                     '}' +
-                                    // Self-healing play/pause state enforcement
                                     'if (state.isPlaying && v.paused) {' +
                                         'v.play().catch(function(){});' +
                                     '} else if (!state.isPlaying && !v.paused) {' +
@@ -317,15 +319,6 @@
             );
             popoutWindowRef.document.close();
 
-            const popoutVideo = popoutWindowRef.document.getElementById('popoutPlayer');
-            if (popoutVideo) {
-                popoutVideo.src = currentFileUrl;
-                popoutVideo.currentTime = player.currentTime;
-                if (!player.paused) {
-                    popoutVideo.play().catch(() => {});
-                }
-            }
-
             const checkClosed = setInterval(() => {
                 if (!popoutWindowRef || popoutWindowRef.closed) {
                     clearInterval(checkClosed);
@@ -334,7 +327,7 @@
             }, 500);
         }
 
-        // Self-healing main window sync loop via Web Worker
+        // Main window self-healing sync loop via unthrottled Web Worker
         const mainWorkerBlob = new Blob(['setInterval(() => postMessage(1), 250);'], { type: 'application/javascript' });
         const mainWorker = new Worker(URL.createObjectURL(mainWorkerBlob));
 
@@ -368,9 +361,9 @@
                 lengthDisplay.innerText = state.videoFrameLength || 0;
 
                 const targetTime = state.currentFrame / state.fps;
-                
-                // Self-healing check: If drifted more than 0.3s or accidentally paused while server says play, force fix
                 const drift = Math.abs(player.currentTime - targetTime);
+
+                // Self-healing corrector if drift exceeds 0.3 seconds
                 if (drift > 0.3 && !isUpdatingFromServer) {
                     isUpdatingFromServer = true;
                     player.currentTime = targetTime;
