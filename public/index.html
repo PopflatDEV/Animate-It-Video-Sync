@@ -238,6 +238,370 @@
         }
 
         function openComputerPopout() {
+            const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth < 1024;
+            if (isMobile) {
+                return alert('The computer pop-out window feature is disabled on mobile devices.');
+            }
+
+            if (!currentKey || !currentFileUrl) {
+                return alert('Generate a key and load a video first!');
+            }
+
+            player.muted = true;
+
+            popoutWindowRef = window.open('', '_blank', 'width=800,height=600');
+            popoutWindowRef.document.open();
+            popoutWindowRef.document.write(`
+                <!DOCTYPE html>
+                <html>
+                <head><title>Animate It - Desktop Sync Player</title></head>
+                <body style="background:#000; margin:0; display:flex; justify-content:center; align-items:center; height:100vh; overflow:hidden;">
+                    <video id="popoutPlayer" controls playsinline style="width:100%; height:100%; object-fit:contain;"></video>
+                    <script>
+                        const v = document.getElementById('popoutPlayer');
+                        const key = "${currentKey}";
+                        const fps = ${FPS};
+                        let lastFrame = -1;
+                        
+                        async function syncLoop() {
+                            try {
+                                const res = await fetch('/api/status/' + key);
+                                if (res.ok) {
+                                    const state = await res.json();
+                                    if (state.currentFrame !== lastFrame) {
+                                        lastFrame = state.currentFrame;
+                                        const targetTime = state.currentFrame / fps;
+                                        if (Math.abs(v.currentTime - targetTime) > 0.08) {
+                                            v.currentTime = targetTime;
+                                        }
+                                    }
+                                    if (state.isPlaying && v.paused) v.play().catch(()=>{});
+                                    else if (!state.isPlaying && !v.paused) v.pause();
+                                }
+                            } catch(e) {}
+                            setTimeout(syncLoop, 50);
+                        }
+                        syncLoop();
+                    <\/script>
+                </body>
+                </html>
+            `);
+            popoutWindowRef.document.close();
+
+            const popoutVideo = popoutWindowRef.document.getElementById('popoutPlayer');
+            if (popoutVideo) {
+                popoutVideo.src = currentFileUrl;
+                popoutVideo.currentTime = player.currentTime;
+                if (!player.paused) {
+                    popoutVideo.play().catch(() => {});
+                }
+            }
+
+            const checkClosed = setInterval(() => {
+                if (!popoutWindowRef || popoutWindowRef.closed) {
+                    clearInterval(checkClosed);
+                    player.muted = false;
+                }
+            }, 500);
+        }
+
+        // Active Viewer & Lag Polling Loop
+        setInterval(async () => {
+            try {
+                const statsRes = await fetch('/api/stats');
+                const statsData = await statsRes.json();
+                activeUsersDisplay.innerText = statsData.activeUsers;
+            } catch (e) {}
+
+            if (!currentKey || !player.src) return;
+
+            const startTime = performance.now();
+            try {
+                const res = await fetch(`/api/status/${currentKey}`);
+                const endTime = performance.now();
+                const latency = Math.round(endTime - startTime);
+
+                latencyHistory.shift();
+                latencyHistory.push(latency);
+                lagDisplay.innerText = latency + " ms";
+                
+                if (statusModalOverlay.style.display === 'flex') {
+                    drawLagGraph();
+                }
+
+                if (!res.ok) return;
+                const state = await res.json();
+
+                frameDisplay.innerText = state.currentFrame;
+                lengthDisplay.innerText = state.videoFrameLength || 0;
+
+                if (state.currentFrame !== lastKnownServerFrame) {
+                    lastKnownServerFrame = state.currentFrame;
+                    const targetTime = state.currentFrame / state.fps;
+                    
+                    if (Math.abs(player.currentTime - targetTime) > 0.05) {
+                        isUpdatingFromServer = true;
+                        player.currentTime = targetTime;
+                        setTimeout(() => { isUpdatingFromServer = false; }, 150);
+                    }
+                }
+
+                if (state.isPlaying && player.paused && !isUpdatingFromServer) {
+                    isUpdatingFromServer = true;
+                    player.play().catch(() => {}).finally(() => {
+                        setTimeout(() => { isUpdatingFromServer = false; }, 200);
+                    });
+                } else if (!state.isPlaying && !player.paused && !isUpdatingFromServer) {
+                    isUpdatingFromServer = true;
+                    player.pause();
+                    setTimeout(() => { isUpdatingFromServer = false; }, 200);
+                }
+            } catch (err) {
+                console.error("Polling error:", err);
+            }
+        }, 200);
+    </script>
+</body>
+</html><!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Animate It Video Sync</title>
+    <style>
+        body { font-family: system-ui, sans-serif; background: #121212; color: #fff; padding: 2rem; max-width: 600px; margin: auto; position: relative; }
+        .box { background: #1e1e1e; padding: 1.5rem; border-radius: 8px; margin-bottom: 1rem; }
+        input, button { padding: 10px; border-radius: 5px; border: none; margin-top: 8px; }
+        button { background: #00a2ff; color: white; font-weight: bold; cursor: pointer; }
+        button:hover { background: #0086d6; }
+        #keyBox { width: 100%; background: #2c2c2c; color: #00ff88; font-family: monospace; }
+        video { width: 100%; border-radius: 8px; margin-top: 1rem; display: none; }
+        #statusLog { font-size: 0.85rem; color: #888; margin-top: 5px; }
+
+        /* Top-Right Status Badge Button */
+        #topStatusBtn {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            background: #333;
+            color: #00ff88;
+            border: 1px solid #444;
+            padding: 8px 14px;
+            border-radius: 20px;
+            font-size: 0.85rem;
+            font-weight: bold;
+            cursor: pointer;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+            z-index: 900;
+        }
+        #topStatusBtn:hover { background: #444; }
+
+        /* Desktop Only Pop-out Button */
+        .desktop-only { display: inline-block; background: #28a745; }
+        .desktop-only:hover { background: #218838; }
+
+        /* Status Modal Popup Styling */
+        #statusModalOverlay {
+            display: none;
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0, 0, 0, 0.85);
+            justify-content: center;
+            align-items: center;
+            z-index: 1000;
+        }
+        .modal-content {
+            background: #1e1e1e;
+            padding: 2rem;
+            border-radius: 12px;
+            width: 90%;
+            max-width: 500px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+            position: relative;
+        }
+        .close-btn {
+            background: #ff4d4d;
+            float: right;
+            padding: 6px 12px;
+            margin-bottom: 10px;
+        }
+        .close-btn:hover { background: #cc0000; }
+        .stats-grid { display: flex; justify-content: space-between; background: #161616; padding: 12px; border-radius: 6px; margin-top: 15px; font-size: 0.95rem; }
+        canvas { width: 100%; height: 90px; background: #111; border-radius: 6px; margin-top: 12px; display: block; }
+    </style>
+</head>
+<body>
+    <!-- Top-Right Status Button -->
+    <button id="topStatusBtn" onclick="openStatusModal()">● Status</button>
+
+    <h2>Animate It Video Sync</h2>
+
+    <div class="box">
+        <button onclick="generateKey()">1. Generate Connection Key</button>
+        <input type="text" id="keyBox" readonly placeholder="Click above to generate key...">
+    </div>
+
+    <div class="box">
+        <label>Select Local Video File (H.264 .mp4 recommended):</label><br>
+        <input type="file" id="fileInput" accept="video/*">
+        <div id="statusLog">Status: Waiting for key and local video selection</div>
+    </div>
+
+    <div class="box">
+        <button onclick="togglePiP()">Pop Out PiP</button>
+        <button class="desktop-only" onclick="openComputerPopout()">Pop Out Computer Window</button>
+        
+        <p style="margin-top:15px;">Current Synced Frame: <strong id="frameDisplay">0</strong> / <strong id="lengthDisplay">0</strong></p>
+        <video id="player" controls playsinline></video>
+    </div>
+
+    <!-- Status Modal Popup Container -->
+    <div id="statusModalOverlay">
+        <div class="modal-content">
+            <button class="close-btn" onclick="closeStatusModal()">Exit</button>
+            <h3 style="margin-top: 0;">Server Status & Latency</h3>
+            
+            <div class="stats-grid">
+                <span>Active Viewers: <strong id="activeUsersDisplay" style="color:#00ff88;">1</strong></span>
+                <span>Server Lag (RTT): <strong id="lagDisplay" style="color:#00a2ff;">0 ms</strong></span>
+            </div>
+
+            <canvas id="lagGraph" width="450" height="90"></canvas>
+        </div>
+    </div>
+
+    <script>
+        let currentKey = '';
+        let currentFileUrl = '';
+        const FPS = 30;
+        const player = document.getElementById('player');
+        const frameDisplay = document.getElementById('frameDisplay');
+        const lengthDisplay = document.getElementById('lengthDisplay');
+        const statusLog = document.getElementById('statusLog');
+        const activeUsersDisplay = document.getElementById('activeUsersDisplay');
+        const lagDisplay = document.getElementById('lagDisplay');
+        const statusModalOverlay = document.getElementById('statusModalOverlay');
+        
+        let isUpdatingFromServer = false;
+        let lastKnownServerFrame = -1;
+        const latencyHistory = new Array(30).fill(0);
+        let popoutWindowRef = null;
+
+        function openStatusModal() {
+            statusModalOverlay.style.display = 'flex';
+            drawLagGraph();
+        }
+
+        function closeStatusModal() {
+            statusModalOverlay.style.display = 'none';
+        }
+
+        function drawLagGraph() {
+            const canvas = document.getElementById('lagGraph');
+            if (!canvas) return;
+            const ctx = canvas.getContext('2d');
+            const width = canvas.width;
+            const height = canvas.height;
+
+            ctx.clearRect(0, 0, width, height);
+
+            ctx.strokeStyle = '#222';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(0, height / 2); ctx.lineTo(width, height / 2);
+            ctx.stroke();
+
+            if (latencyHistory.length < 2) return;
+
+            const maxLag = Math.max(200, ...latencyHistory);
+            const step = width / (latencyHistory.length - 1);
+
+            const points = latencyHistory.map((val, index) => {
+                const x = index * step;
+                const y = height - (val / maxLag) * (height - 15) - 10;
+                return { x, y };
+            });
+
+            ctx.strokeStyle = '#00ff88';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(points[0].x, points[0].y);
+
+            for (let i = 0; i < points.length - 1; i++) {
+                const xc = (points[i].x + points[i + 1].x) / 2;
+                const yc = (points[i].y + points[i + 1].y) / 2;
+                ctx.quadraticCurveTo(points[i].x, points[i].y, xc, yc);
+            }
+            if (points.length > 1) {
+                ctx.lineTo(points[points.length - 1].x, points[points.length - 1].y);
+            }
+            ctx.stroke();
+
+            ctx.lineTo(width, height);
+            ctx.lineTo(0, height);
+            ctx.fillStyle = 'rgba(0, 255, 136, 0.05)';
+            ctx.fill();
+        }
+
+        async function generateKey() {
+            try {
+                const res = await fetch('/api/create-session', { method: 'POST' });
+                if (!res.ok) throw new Error('Server error');
+                const data = await res.json();
+                currentKey = data.key;
+                document.getElementById('keyBox').value = currentKey;
+                statusLog.innerText = "Status: Key active. Ready to sync with Roblox.";
+            } catch (err) {
+                statusLog.innerText = "Status: Failed to generate key.";
+            }
+        }
+
+        document.getElementById('fileInput').addEventListener('change', function(event) {
+            const file = event.target.files[0];
+            if (file) {
+                if (currentFileUrl) URL.revokeObjectURL(currentFileUrl);
+                currentFileUrl = URL.createObjectURL(file);
+                player.src = currentFileUrl;
+                player.style.display = 'block';
+                statusLog.innerText = "Status: Local video loaded successfully!";
+            }
+        });
+
+        player.addEventListener('loadedmetadata', async () => {
+            if (!currentKey) return;
+            const totalFrames = Math.floor(player.duration * FPS);
+            lengthDisplay.innerText = totalFrames;
+
+            await fetch(`/api/sync/${currentKey}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ videoFrameLength: totalFrames })
+            });
+        });
+
+        player.addEventListener('play', () => sendLocalState(true));
+        player.addEventListener('pause', () => sendLocalState(false));
+        player.addEventListener('seeked', () => sendLocalState(!player.paused));
+
+        async function sendLocalState(isPlaying) {
+            if (!currentKey || isUpdatingFromServer) return;
+            const currentFrame = Math.floor(player.currentTime * FPS);
+            lastKnownServerFrame = currentFrame;
+            await fetch(`/api/sync/${currentKey}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ currentFrame: currentFrame, isPlaying: isPlaying })
+            });
+        }
+
+        async function togglePiP() {
+            if (document.pictureInPictureElement) {
+                await document.exitPictureInPicture();
+            } else if (player.src) {
+                await player.requestPictureInPicture();
+            }
+        }
+
+        function openComputerPopout() {
             // Strict Mobile Device Check via User-Agent and screen touch/width
             const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth < 1024;
             if (isMobile) {
