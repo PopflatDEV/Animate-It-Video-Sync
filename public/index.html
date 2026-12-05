@@ -262,6 +262,17 @@
                         const key = "${currentKey}";
                         const fps = ${FPS};
                         let lastFrame = -1;
+
+                        // Anti-throttling trick: silent audio context loop to prevent browser throttling when minimized
+                        try {
+                            const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                            const oscillator = audioCtx.createOscillator();
+                            const gainNode = audioCtx.createGain();
+                            gainNode.gain.value = 0.0001;
+                            oscillator.connect(gainNode);
+                            gainNode.connect(audioCtx.destination);
+                            oscillator.start();
+                        } catch(e) {}
                         
                         async function syncLoop() {
                             try {
@@ -279,7 +290,7 @@
                                     else if (!state.isPlaying && !v.paused) v.pause();
                                 }
                             } catch(e) {}
-                            setTimeout(syncLoop, 50);
+                            setTimeout(syncLoop, 40);
                         }
                         syncLoop();
                     <\/script>
