@@ -89,7 +89,7 @@
     </div>
 
     <div class="box">
-        <button onclick="togglePiP()">Pop Out PiP</button>
+        <button onclick="togglePiP()">Pop Out Better PiP</button>
         <button class="desktop-only" onclick="openComputerPopout()">Pop Out Computer Window</button>
         
         <p style="margin-top:15px;">Current Synced Frame: <strong id="frameDisplay">0</strong> / <strong id="lengthDisplay">0</strong></p>
@@ -145,7 +145,6 @@
             const height = canvas.height;
 
             ctx.clearRect(0, 0, width, height);
-
             ctx.strokeStyle = '#222';
             ctx.lineWidth = 1;
             ctx.beginPath();
@@ -177,7 +176,6 @@
                 ctx.lineTo(points[points.length - 1].x, points[points.length - 1].y);
             }
             ctx.stroke();
-
             ctx.lineTo(width, height);
             ctx.lineTo(0, height);
             ctx.fillStyle = 'rgba(0, 255, 136, 0.05)';
@@ -237,12 +235,19 @@
             });
         });
 
-        player.addEventListener('play', () => sendLocalState(true));
-        player.addEventListener('pause', () => sendLocalState(false));
-        player.addEventListener('seeked', () => sendLocalState(!player.paused));
+        // Clean user interaction triggers (only fire when user explicitly interacts, guarded by flag)
+        player.addEventListener('play', () => {
+            if (!isUpdatingFromServer) sendLocalState(true);
+        });
+        player.addEventListener('pause', () => {
+            if (!isUpdatingFromServer) sendLocalState(false);
+        });
+        player.addEventListener('seeked', () => {
+            if (!isUpdatingFromServer) sendLocalState(!player.paused);
+        });
 
         async function sendLocalState(isPlaying) {
-            if (!currentKey || isUpdatingFromServer) return;
+            if (!currentKey) return;
             const currentFrame = Math.floor(player.currentTime * FPS);
             lastKnownServerFrame = currentFrame;
             await fetch(`/api/sync/${currentKey}`, {
@@ -252,11 +257,17 @@
             });
         }
 
+        // Better Native PiP toggle
         async function togglePiP() {
-            if (document.pictureInPictureElement) {
-                await document.exitPictureInPicture();
-            } else if (player.src) {
-                await player.requestPictureInPicture();
+            try {
+                if (document.pictureInPictureElement) {
+                    await document.exitPictureInPicture();
+                } else if (player.src) {
+                    await player.requestPictureInPicture();
+                }
+            } catch (err) {
+                console.error("PiP error:", err);
+                alert("Picture-in-Picture failed to open.");
             }
         }
 
@@ -269,8 +280,6 @@
             if (!currentKey || !currentFileUrl) {
                 return alert('Generate a key and load a video first!');
             }
-
-            player.muted = true;
 
             popoutWindowRef = window.open('', '_blank', 'width=800,height=600,resizable=yes,scrollbars=yes');
             popoutWindowRef.document.open();
@@ -296,8 +305,7 @@
                                     'const state = await res.json();' +
                                     'const targetFps = state.fps || fps;' +
                                     'const targetTime = state.currentFrame / targetFps;' +
-                                    // Self-healing drift correction (>0.25s gap fixes itself)
-                                    'if (Math.abs(v.currentTime - targetTime) > 0.25) {' +
+                                    'if (Math.abs(v.currentTime - targetTime) > 0.3) {' +
                                         'v.currentTime = targetTime;' +
                                     '}' +
                                     'if (state.isPlaying && v.paused) {' +
@@ -309,7 +317,7 @@
                             '} catch(e) {}' +
                             'isSyncing = false;' +
                         '}' +
-                        'const workerCode = "setInterval(function(){ postMessage(1); }, 100);";' +
+                        'const workerCode = "setInterval(function(){ postMessage(1); }, 150);";' +
                         'const workerBlob = new Blob([workerCode], { type: "application/javascript" });' +
                         'const worker = new Worker(URL.createObjectURL(workerBlob));' +
                         'worker.onmessage = function() { syncLoop(); };' +
@@ -318,16 +326,9 @@
                 '</html>'
             );
             popoutWindowRef.document.close();
-
-            const checkClosed = setInterval(() => {
-                if (!popoutWindowRef || popoutWindowRef.closed) {
-                    clearInterval(checkClosed);
-                    player.muted = false;
-                }
-            }, 500);
         }
 
-        // Main window self-healing sync loop via unthrottled Web Worker
+        // Unthrottled background worker for main window sync loop
         const mainWorkerBlob = new Blob(['setInterval(() => postMessage(1), 250);'], { type: 'application/javascript' });
         const mainWorker = new Worker(URL.createObjectURL(mainWorkerBlob));
 
@@ -363,22 +364,22 @@
                 const targetTime = state.currentFrame / state.fps;
                 const drift = Math.abs(player.currentTime - targetTime);
 
-                // Self-healing corrector if drift exceeds 0.3 seconds
+                // Lock out local event triggers while applying server update to prevent looping feedback
                 if (drift > 0.3 && !isUpdatingFromServer) {
                     isUpdatingFromServer = true;
                     player.currentTime = targetTime;
-                    setTimeout(() => { isUpdatingFromServer = false; }, 200);
+                    setTimeout(() => { isUpdatingFromServer = false; }, 250);
                 }
 
                 if (state.isPlaying && player.paused && !isUpdatingFromServer) {
                     isUpdatingFromServer = true;
                     player.play().catch(() => {}).finally(() => {
-                        setTimeout(() => { isUpdatingFromServer = false; }, 200);
+                        setTimeout(() => { isUpdatingFromServer = false; }, 250);
                     });
                 } else if (!state.isPlaying && !player.paused && !isUpdatingFromServer) {
                     isUpdatingFromServer = true;
                     player.pause();
-                    setTimeout(() => { isUpdatingFromServer = false; }, 200);
+                    setTimeout(() => { isUpdatingFromServer = false; }, 250);
                 }
             } catch (err) {
                 console.error("Polling error:", err);
