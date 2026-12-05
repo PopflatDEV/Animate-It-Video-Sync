@@ -187,8 +187,7 @@
                 document.getElementById('keyBox').value = currentKey;
                 statusLog.innerText = "Status: Key active. Ready to sync with Roblox.";
             } catch (err) {
-                console.error("Key generation error:", err);
-                statusLog.innerText = "Status: Failed to generate key. Check server console.";
+                statusLog.innerText = "Status: Failed to generate key.";
             }
         }
 
@@ -263,58 +262,56 @@
                         const key = "${currentKey}";
                         const fps = ${FPS};
                         let lastFrame = -1;
+                        let videoSrc = "${currentFileUrl}";
 
-                        const workerBlob = new Blob([\`
-                            let timer = null;
-                            self.onmessage = function(e) {
-                                if (e.data.command === 'start') {
-                                    const { key, interval } = e.data;
-                                    if (timer) clearInterval(timer);
-                                    timer = setInterval(async () => {
-                                        try {
-                                            const res = await fetch('/api/status/' + key);
-                                            if (res.ok) {
-                                                const state = await res.json();
-                                                self.postMessage({ success: true, state });
-                                            }
-                                        } catch (err) {}
-                                    }, interval);
-                                }
-                            };
-                        \\\`], { type: 'application/javascript' });
+                        // Anti-throttling Web Audio API oscillator loop
+                        try {
+                            const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                            const oscillator = audioCtx.createOscillator();
+                            const gainNode = audioCtx.createGain();
+                            gainNode.gain.value = 0.00001;
+                            oscillator.connect(gainNode);
+                            gainNode.connect(audioCtx.destination);
+                            oscillator.start();
+                        } catch(e) {}
 
-                        const worker = new Worker(URL.createObjectURL(workerBlob));
-                        
-                        worker.onmessage = function(e) {
-                            if (e.data.success) {
-                                const state = e.data.state;
-                                if (state.currentFrame !== lastFrame) {
-                                    lastFrame = state.currentFrame;
-                                    const targetTime = state.currentFrame / fps;
-                                    if (Math.abs(v.currentTime - targetTime) > 0.06) {
-                                        v.currentTime = targetTime;
+                        v.src = videoSrc;
+
+                        // Unthrottled sync loop using a Web Worker timer trick / high frequency check
+                        async function syncLoop() {
+                            try {
+                                const res = await fetch('/api/status/' + key);
+                                if (res.ok) {
+                                    const state = await res.json();
+                                    if (state.currentFrame !== lastFrame) {
+                                        lastFrame = state.currentFrame;
+                                        const targetTime = state.currentFrame / fps;
+                                        if (Math.abs(v.currentTime - targetTime) > 0.08) {
+                                            v.currentTime = targetTime;
+                                        }
+                                    }
+                                    if (state.isPlaying && v.paused) {
+                                        v.play().catch(()=>{});
+                                    } else if (!state.isPlaying && !v.paused) {
+                                        v.pause();
                                     }
                                 }
-                                if (state.isPlaying && v.paused) v.play().catch(()=>{});
-                                else if (!state.isPlaying && !v.paused) v.pause();
-                            }
-                        };
+                            } catch(e) {}
+                        }
 
-                        worker.postMessage({ command: 'start', key: key, interval: 50 });
+                        // Use Web Worker timer interval to bypass background tab/window throttling completely
+                        const blob = new Blob([`
+                            setInterval(() => { postMessage('tick'); }, 50);
+                        `], { type: 'application/javascript' });
+                        const worker = new Worker(URL.createObjectURL(blob));
+                        worker.onmessage = () => {
+                            syncLoop();
+                        };
                     <\/script>
                 </body>
                 </html>
             `);
             popoutWindowRef.document.close();
-
-            const popoutVideo = popoutWindowRef.document.getElementById('popoutPlayer');
-            if (popoutVideo) {
-                popoutVideo.src = currentFileUrl;
-                popoutVideo.currentTime = player.currentTime;
-                if (!player.paused) {
-                    popoutVideo.play().catch(() => {});
-                }
-            }
 
             const checkClosed = setInterval(() => {
                 if (!popoutWindowRef || popoutWindowRef.closed) {
