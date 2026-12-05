@@ -9,17 +9,23 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 const sessions = {};
 
+// Create session endpoint
 app.post('/api/create-session', (req, res) => {
-    const key = crypto.randomBytes(16).toString('hex');
-    sessions[key] = {
-        currentFrame: 0,
-        videoFrameLength: 0,
-        isPlaying: false,
-        fps: 30,
-        lastActive: Date.now()
-    };
-    console.log(`[Server] Created new session key: ${key}`);
-    res.json({ key: key });
+    try {
+        const key = crypto.randomBytes(16).toString('hex');
+        sessions[key] = {
+            currentFrame: 0,
+            videoFrameLength: 0,
+            isPlaying: false,
+            fps: 30,
+            lastActive: Date.now()
+        };
+        console.log(`[Server] Created new session key: ${key}`);
+        return res.status(200).json({ key: key });
+    } catch (err) {
+        console.error("Error creating session:", err);
+        return res.status(500).json({ error: "Failed to create session" });
+    }
 });
 
 app.post('/api/sync/:key', (req, res) => {
@@ -57,7 +63,6 @@ app.get('/api/status/:key', (req, res) => {
     return res.status(200).json(session);
 });
 
-// New Stats Endpoint: Counts sessions active in the last 10 seconds
 app.get('/api/stats', (req, res) => {
     const now = Date.now();
     let activeUsers = 0;
