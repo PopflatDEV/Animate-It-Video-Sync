@@ -9,13 +9,12 @@
         input, button { padding: 10px; border-radius: 5px; border: none; margin-top: 8px; }
         button { background: #00a2ff; color: white; font-weight: bold; cursor: pointer; }
         button:hover { background: #0086d6; }
-        .copy-btn { background: #28a745; margin-left: 8px; }
-        .copy-btn:hover { background: #218838; }
-        .key-row { display: flex; align-items: center; }
+        .key-row { display: flex; gap: 8px; align-items: center; }
         #keyBox { flex: 1; background: #2c2c2c; color: #00ff88; font-family: monospace; }
+        .copy-btn { background: #28a745; white-space: nowrap; }
+        .copy-btn:hover { background: #218838; }
         video { width: 100%; border-radius: 8px; margin-top: 1rem; display: none; }
         #statusLog { font-size: 0.85rem; color: #888; margin-top: 5px; }
-        #debugBanner { background: #331111; color: #ff8888; padding: 10px; border-radius: 5px; margin-bottom: 1rem; font-size: 0.85rem; font-family: monospace; display: none; }
 
         /* Top-Right Status Badge Button */
         #topStatusBtn {
@@ -75,14 +74,11 @@
 
     <h2>Animate It Video Sync</h2>
 
-    <!-- Visible Debug Box for Troubleshooting -->
-    <div id="debugBanner">Debug Log: Ready</div>
-
     <div class="box">
         <button onclick="generateKey()">1. Generate Connection Key</button>
         <div class="key-row">
             <input type="text" id="keyBox" readonly placeholder="Click above to generate key...">
-            <button class="copy-btn" onclick="copyKey()">Copy Key</button>
+            <button class="copy-btn" id="copyBtn" onclick="copyKey()">Copy Key</button>
         </div>
     </div>
 
@@ -116,13 +112,6 @@
     </div>
 
     <script>
-        const debugBanner = document.getElementById('debugBanner');
-        function showDebug(msg) {
-            console.log(msg);
-            debugBanner.style.display = 'block';
-            debugBanner.innerText = "Debug: " + msg;
-        }
-
         let currentKey = '';
         let currentFileUrl = '';
         const FPS = 30;
@@ -148,22 +137,6 @@
             statusModalOverlay.style.display = 'none';
         }
 
-        function copyKey() {
-            const keyBox = document.getElementById('keyBox');
-            if (!keyBox.value) {
-                alert('No key generated yet!');
-                return;
-            }
-            navigator.clipboard.writeText(keyBox.value).then(() => {
-                showDebug("Key successfully copied to clipboard!");
-                const oldText = statusLog.innerText;
-                statusLog.innerText = "Status: Key copied to clipboard!";
-                setTimeout(() => { statusLog.innerText = oldText; }, 2000);
-            }).catch(err => {
-                showDebug("Copy failed: " + err);
-            });
-        }
-
         function drawLagGraph() {
             const canvas = document.getElementById('lagGraph');
             if (!canvas) return;
@@ -172,6 +145,7 @@
             const height = canvas.height;
 
             ctx.clearRect(0, 0, width, height);
+
             ctx.strokeStyle = '#222';
             ctx.lineWidth = 1;
             ctx.beginPath();
@@ -203,6 +177,7 @@
                 ctx.lineTo(points[points.length - 1].x, points[points.length - 1].y);
             }
             ctx.stroke();
+
             ctx.lineTo(width, height);
             ctx.lineTo(0, height);
             ctx.fillStyle = 'rgba(0, 255, 136, 0.05)';
@@ -211,27 +186,32 @@
 
         async function generateKey() {
             try {
-                showDebug("Sending POST request to /api/create-session...");
-                statusLog.innerText = "Status: Generating key...";
-                
-                const res = await fetch('/api/create-session', { 
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' }
-                });
-
-                showDebug("Response received. Status: " + res.status);
-                if (!res.ok) throw new Error(`Server error status: ${res.status}`);
-                
+                const res = await fetch('/api/create-session', { method: 'POST' });
+                if (!res.ok) throw new Error('Server error');
                 const data = await res.json();
-                showDebug("JSON parsed successfully. Key: " + data.key);
-
                 currentKey = data.key;
                 document.getElementById('keyBox').value = currentKey;
                 statusLog.innerText = "Status: Key active. Ready to sync with Roblox.";
             } catch (err) {
-                showDebug("ERROR in generateKey: " + err.message);
                 statusLog.innerText = "Status: Failed to generate key.";
             }
+        }
+
+        function copyKey() {
+            const keyBox = document.getElementById('keyBox');
+            const copyBtn = document.getElementById('copyBtn');
+            if (!keyBox.value) return;
+
+            keyBox.select();
+            keyBox.setSelectionRange(0, 99999);
+            navigator.clipboard.writeText(keyBox.value).then(() => {
+                copyBtn.innerText = "Copied!";
+                setTimeout(() => { copyBtn.innerText = "Copy Key"; }, 1500);
+            }).catch(() => {
+                document.execCommand('copy');
+                copyBtn.innerText = "Copied!";
+                setTimeout(() => { copyBtn.innerText = "Copy Key"; }, 1500);
+            });
         }
 
         document.getElementById('fileInput').addEventListener('change', function(event) {
@@ -294,64 +274,57 @@
 
             popoutWindowRef = window.open('', '_blank', 'width=800,height=600');
             popoutWindowRef.document.open();
-            popoutWindowRef.document.write(`
-                <!DOCTYPE html>
-                <html>
-                <head><title>Animate It - Desktop Sync Player</title></head>
-                <body style="background:#000; margin:0; display:flex; justify-content:center; align-items:center; height:100vh; overflow:hidden;">
-                    <video id="popoutPlayer" controls playsinline style="width:100%; height:100%; object-fit:contain;"></video>
-                    <script>
-                        const v = document.getElementById('popoutPlayer');
-                        const key = "${currentKey}";
-                        const fps = ${FPS};
-                        let lastFrame = -1;
-                        let videoSrc = "${currentFileUrl}";
-
-                        try {
-                            const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-                            const oscillator = audioCtx.createOscillator();
-                            const gainNode = audioCtx.createGain();
-                            gainNode.gain.value = 0.00001;
-                            oscillator.connect(gainNode);
-                            gainNode.connect(audioCtx.destination);
-                            oscillator.start();
-                        } catch(e) {}
-
-                        v.src = videoSrc;
-
-                        async function syncLoop() {
-                            try {
-                                const res = await fetch('/api/status/' + key);
-                                if (res.ok) {
-                                    const state = await res.json();
-                                    if (state.currentFrame !== lastFrame) {
-                                        lastFrame = state.currentFrame;
-                                        const targetTime = state.currentFrame / fps;
-                                        if (Math.abs(v.currentTime - targetTime) > 0.08) {
-                                            v.currentTime = targetTime;
-                                        }
-                                    }
-                                    if (state.isPlaying && v.paused) {
-                                        v.play().catch(()=>{});
-                                    } else if (!state.isPlaying && !v.paused) {
-                                        v.pause();
-                                    }
-                                }
-                            } catch(e) {}
-                        }
-
-                        const blob = new Blob([`
-                            setInterval(() => { postMessage('tick'); }, 50);
-                        `], { type: 'application/javascript' });
-                        const worker = new Worker(URL.createObjectURL(blob));
-                        worker.onmessage = () => {
-                            syncLoop();
-                        };
-                    <\/script>
-                </body>
-                </html>
-            `);
+            popoutWindowRef.document.write(
+                '<!DOCTYPE html>' +
+                '<html>' +
+                '<head><title>Animate It - Desktop Sync Player</title></head>' +
+                '<body style="background:#000; margin:0; display:flex; justify-content:center; align-items:center; height:100vh; overflow:hidden;">' +
+                    '<video id="popoutPlayer" controls playsinline style="width:100%; height:100%; object-fit:contain;"></video>' +
+                    '<script>' +
+                        'const v = document.getElementById("popoutPlayer");' +
+                        'const key = "' + currentKey + '";' +
+                        'const fps = ' + FPS + ';' +
+                        'let lastFrame = -1;' +
+                        'let isSyncing = false;' +
+                        'async function syncLoop() {' +
+                            'if (isSyncing) return;' +
+                            'isSyncing = true;' +
+                            'try {' +
+                                'const res = await fetch("/api/status/" + key);' +
+                                'if (res.ok) {' +
+                                    'const state = await res.json();' +
+                                    'const targetFps = state.fps || fps;' +
+                                    'if (state.currentFrame !== lastFrame) {' +
+                                        'lastFrame = state.currentFrame;' +
+                                        'const targetTime = state.currentFrame / targetFps;' +
+                                        'if (Math.abs(v.currentTime - targetTime) > 0.08) {' +
+                                            'v.currentTime = targetTime;' +
+                                        '}' +
+                                    '}' +
+                                    'if (state.isPlaying && v.paused) v.play().catch(function(){});' +
+                                    'else if (!state.isPlaying && !v.paused) v.pause();' +
+                                '}' +
+                            '} catch(e) {}' +
+                            'isSyncing = false;' +
+                        '}' +
+                        'const workerCode = "setInterval(function(){ postMessage(1); }, 40);";' +
+                        'const workerBlob = new Blob([workerCode], { type: "application/javascript" });' +
+                        'const worker = new Worker(URL.createObjectURL(workerBlob));' +
+                        'worker.onmessage = function() { syncLoop(); };' +
+                    '<\/script>' +
+                '</body>' +
+                '</html>'
+            );
             popoutWindowRef.document.close();
+
+            const popoutVideo = popoutWindowRef.document.getElementById('popoutPlayer');
+            if (popoutVideo) {
+                popoutVideo.src = currentFileUrl;
+                popoutVideo.currentTime = player.currentTime;
+                if (!player.paused) {
+                    popoutVideo.play().catch(() => {});
+                }
+            }
 
             const checkClosed = setInterval(() => {
                 if (!popoutWindowRef || popoutWindowRef.closed) {
@@ -361,8 +334,11 @@
             }, 500);
         }
 
-        // Active Viewer & Lag Polling Loop
-        setInterval(async () => {
+        // Unthrottled background worker for the main page polling loop too
+        const mainWorkerBlob = new Blob(['setInterval(() => postMessage(1), 200);'], { type: 'application/javascript' });
+        const mainWorker = new Worker(URL.createObjectURL(mainWorkerBlob));
+
+        mainWorker.onmessage = async () => {
             try {
                 const statsRes = await fetch('/api/stats');
                 const statsData = await statsRes.json();
@@ -415,7 +391,7 @@
             } catch (err) {
                 console.error("Polling error:", err);
             }
-        }, 200);
+        };
     </script>
 </body>
 </html>
