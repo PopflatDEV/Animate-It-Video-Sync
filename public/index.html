@@ -145,7 +145,6 @@
             const height = canvas.height;
 
             ctx.clearRect(0, 0, width, height);
-
             ctx.strokeStyle = '#222';
             ctx.lineWidth = 1;
             ctx.beginPath();
@@ -177,7 +176,6 @@
                 ctx.lineTo(points[points.length - 1].x, points[points.length - 1].y);
             }
             ctx.stroke();
-
             ctx.lineTo(width, height);
             ctx.lineTo(0, height);
             ctx.fillStyle = 'rgba(0, 255, 136, 0.05)';
@@ -294,20 +292,22 @@
                                 'if (res.ok) {' +
                                     'const state = await res.json();' +
                                     'const targetFps = state.fps || fps;' +
-                                    'if (state.currentFrame !== lastFrame) {' +
-                                        'lastFrame = state.currentFrame;' +
-                                        'const targetTime = state.currentFrame / targetFps;' +
-                                        'if (Math.abs(v.currentTime - targetTime) > 0.08) {' +
-                                            'v.currentTime = targetTime;' +
-                                        '}' +
+                                    'const targetTime = state.currentFrame / targetFps;' +
+                                    // Auto-correct drift if greater than 0.25 seconds or if stalled
+                                    'if (Math.abs(v.currentTime - targetTime) > 0.25) {' +
+                                        'v.currentTime = targetTime;' +
                                     '}' +
-                                    'if (state.isPlaying && v.paused) v.play().catch(function(){});' +
-                                    'else if (!state.isPlaying && !v.paused) v.pause();' +
+                                    // Self-healing play/pause state enforcement
+                                    'if (state.isPlaying && v.paused) {' +
+                                        'v.play().catch(function(){});' +
+                                    '} else if (!state.isPlaying && !v.paused) {' +
+                                        'v.pause();' +
+                                    '}' +
                                 '}' +
                             '} catch(e) {}' +
                             'isSyncing = false;' +
                         '}' +
-                        'const workerCode = "setInterval(function(){ postMessage(1); }, 40);";' +
+                        'const workerCode = "setInterval(function(){ postMessage(1); }, 100);";' +
                         'const workerBlob = new Blob([workerCode], { type: "application/javascript" });' +
                         'const worker = new Worker(URL.createObjectURL(workerBlob));' +
                         'worker.onmessage = function() { syncLoop(); };' +
@@ -334,8 +334,8 @@
             }, 500);
         }
 
-        // Unthrottled background worker for the main page polling loop too
-        const mainWorkerBlob = new Blob(['setInterval(() => postMessage(1), 200);'], { type: 'application/javascript' });
+        // Self-healing main window sync loop via Web Worker
+        const mainWorkerBlob = new Blob(['setInterval(() => postMessage(1), 250);'], { type: 'application/javascript' });
         const mainWorker = new Worker(URL.createObjectURL(mainWorkerBlob));
 
         mainWorker.onmessage = async () => {
@@ -367,15 +367,14 @@
                 frameDisplay.innerText = state.currentFrame;
                 lengthDisplay.innerText = state.videoFrameLength || 0;
 
-                if (state.currentFrame !== lastKnownServerFrame) {
-                    lastKnownServerFrame = state.currentFrame;
-                    const targetTime = state.currentFrame / state.fps;
-                    
-                    if (Math.abs(player.currentTime - targetTime) > 0.05) {
-                        isUpdatingFromServer = true;
-                        player.currentTime = targetTime;
-                        setTimeout(() => { isUpdatingFromServer = false; }, 150);
-                    }
+                const targetTime = state.currentFrame / state.fps;
+                
+                // Self-healing check: If drifted more than 0.3s or accidentally paused while server says play, force fix
+                const drift = Math.abs(player.currentTime - targetTime);
+                if (drift > 0.3 && !isUpdatingFromServer) {
+                    isUpdatingFromServer = true;
+                    player.currentTime = targetTime;
+                    setTimeout(() => { isUpdatingFromServer = false; }, 200);
                 }
 
                 if (state.isPlaying && player.paused && !isUpdatingFromServer) {
