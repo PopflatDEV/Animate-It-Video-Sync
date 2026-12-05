@@ -235,7 +235,6 @@
             });
         });
 
-        // User interaction listeners protected by the update lock
         player.addEventListener('play', () => {
             if (!isUpdatingFromServer) sendLocalState(true);
         });
@@ -301,10 +300,12 @@
                                 'const res = await fetch("/api/status/" + key);' +
                                 'if (res.ok) {' +
                                     'const state = await res.json();' +
-                                    'const targetTime = state.currentFrame / (state.fps || fps);' +
-                                    // Smooth drift correction threshold
-                                    'if (Math.abs(v.currentTime - targetTime) > 0.4) {' +
-                                        'v.currentTime = targetTime;' +
+                                    'if (state.currentFrame !== lastFrame) {' +
+                                        'lastFrame = state.currentFrame;' +
+                                        'const targetTime = state.currentFrame / (state.fps || fps);' +
+                                        'if (Math.abs(v.currentTime - targetTime) > 0.4) {' +
+                                            'v.currentTime = targetTime;' +
+                                        '}' +
                                     '}' +
                                     'if (state.isPlaying && v.paused) {' +
                                         'v.play().catch(function(){});' +
@@ -350,7 +351,7 @@
                 lagDisplay.innerText = latency + " ms";
                 
                 if (statusModalOverlay.style.display === 'flex') {
-                    drawNavGraph = drawLagGraph();
+                    drawLagGraph();
                 }
 
                 if (!res.ok) return;
@@ -359,15 +360,17 @@
                 frameDisplay.innerText = state.currentFrame;
                 lengthDisplay.innerText = state.videoFrameLength || 0;
 
-                const targetTime = state.currentFrame / state.fps;
-                const drift = Math.abs(player.currentTime - targetTime);
-
-                // Ignore minor discrepancies under 0.4 seconds to prevent micro-stuttering loops, 
-                // but aggressively jump if it drifts significantly or gets stuck out of sync.
-                if (drift > 0.4 && !isUpdatingFromServer) {
-                    isUpdatingFromServer = true;
-                    player.currentTime = targetTime;
-                    setTimeout(() => { isUpdatingFromServer = false; }, 300);
+                // CRITICAL FIX: Only sync timeline position when the server frame actively changes, 
+                // preventing local video playback from being yanked back to 0 when Roblox isn't sending frames.
+                if (state.currentFrame !== lastKnownServerFrame) {
+                    lastKnownServerFrame = state.currentFrame;
+                    const targetTime = state.currentFrame / state.fps;
+                    
+                    if (Math.abs(player.currentTime - targetTime) > 0.4 && !isUpdatingFromServer) {
+                        isUpdatingFromServer = true;
+                        player.currentTime = targetTime;
+                        setTimeout(() => { isUpdatingFromServer = false; }, 300);
+                    }
                 }
 
                 if (state.isPlaying && player.paused && !isUpdatingFromServer) {
